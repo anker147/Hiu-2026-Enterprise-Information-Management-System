@@ -1,0 +1,76 @@
+/* ============================================================
+   Hiu EIMS Design Tokens — 唯一取值来源（PRD §6.2）
+   组件只消费这里的变量，禁止私定主题色值。
+   ============================================================ */
+:root {
+  /* 色彩 · 基底 */
+  --bg-base: #0B0F1E;
+  --bg-gradient: linear-gradient(160deg, #0B0F1E 0%, #131A32 55%, #101528 100%);
+
+  /* 色彩 · 极光光斑（背景装饰，周期 ≥ 30s） */
+  --aurora-1: #38BDF8;
+  --aurora-2: #8B5CF6;
+  --aurora-3: #F472B6;
+
+  /* 色彩 · 玻璃面板 */
+  --glass-bg: rgba(255, 255, 255, 0.06);
+  --glass-bg-hover: rgba(255, 255, 255, 0.10);
+  --glass-border: rgba(255, 255, 255, 0.10);
+  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.15);
+  --glass-blur: blur(24px) saturate(160%);
+  --glass-shadow: 0 8px 32px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.15);
+
+  /* 色彩 · 文字 */
+  --text-primary: #F2F5FA;
+  --text-secondary: rgba(242, 245, 250, 0.65);
+  --text-tertiary: rgba(242, 245, 250, 0.40);
+
+  /* 色彩 · 强调与语义 */
+  --accent-from: #5B8CFF;
+  --accent-to: #38BDF8;
+  --accent: linear-gradient(135deg, var(--accent-from), var(--accent-to));
+  --accent-rgb: 91, 140, 255;
+  --success: #34D399;
+  --warning: #FBBF24;
+  --danger: #F87171;
+
+  /* 几何 · 圆角 */
+  --radius-card: 20px;
+  --radius-modal: 24px;
+  --radius-btn: 12px;
+  --radius-input: 12px;
+  --radius-tag: 8px;
+
+  /* 几何 · 间距（8pt 网格） */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 24px;
+  --sp-6: 32px;
+  --card-pad: 24px;
+  --card-pad-dense: 16px;
+
+  /* 字体 */
+  --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --fs-12: 12px;
+  --fs-13: 13px;
+  --fs-14: 14px;
+  --fs-16: 16px;
+  --fs-20: 20px;
+  --fs-32: 32px;
+
+  /* 动效（PRD §6.5，禁止随意覆写） */
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
+  --dur-micro: 160ms;
+  --dur-enter: 480ms;
+  --dur-page: 320ms;
+
+  /* 布局 */
+  --topbar-h: 56px;
+  --dock-w: 72px;
+  --main-pad: 24px;
+  --card-gap: 16px;
+}

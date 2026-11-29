@@ -1,0 +1,81 @@
+/* 动效体系（PRD §6.5 液态动效清单） */
+
+/* 卡片入场：上浮 + 淡入 + 模糊涌入（配合 stagger 交错） */
+.enter {
+  opacity: 0;
+  animation: card-enter var(--dur-enter) var(--ease-spring) forwards;
+}
+@keyframes card-enter {
+  from { opacity: 0; transform: translateY(16px); filter: blur(6px); }
+  to   { opacity: 1; transform: translateY(0);    filter: blur(0); }
+}
+
+/* 路由切换（液态）：旧页 blur+scale 退场，新页自下方涌入 */
+.page-enter-active {
+  transition:
+    opacity var(--dur-page) var(--ease-standard),
+    transform var(--dur-page) var(--ease-standard),
+    filter var(--dur-page) var(--ease-standard);
+}
+.page-leave-active {
+  transition:
+    opacity 240ms var(--ease-standard),
+    transform 240ms var(--ease-standard),
+    filter 240ms var(--ease-standard);
+}
+.page-enter-from { opacity: 0; transform: translateY(12px); filter: blur(8px); }
+.page-leave-to   { opacity: 0; transform: scale(0.985); filter: blur(8px); }
+
+/* 弹窗涌入：scale + blur */
+.modal-enter-active { transition: all 280ms var(--ease-spring); }
+.modal-leave-active { transition: all 200ms var(--ease-standard); }
+.modal-enter-from { opacity: 0; transform: scale(0.92); filter: blur(6px); }
+.modal-leave-to   { opacity: 0; transform: scale(0.95); }
+
+/* Toast 胶囊 */
+.toast-enter-active, .toast-leave-active { transition: all 240ms var(--ease-spring); }
+.toast-enter-from, .toast-leave-to { opacity: 0; transform: translateY(-12px) scale(0.96); }
+
+/* 签到涟漪（PRD §6.5 #7） */
+.ripple {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  opacity: 0.8;
+  animation: ripple 700ms var(--ease-standard) forwards;
+  pointer-events: none;
+}
+@keyframes ripple {
+  to { width: 220px; height: 220px; opacity: 0; }
+}
+
+/* 呼吸（装饰件） */
+.breath { animation: breath 4.2s var(--ease-standard) infinite; }
+@keyframes breath {
+  0%, 100% { transform: scale(1); }
+  50%      { transform: scale(1.035); }
+}
+
+/* 降级：系统级减少动效 —— 关粒子/入场/tilt，仅保留 ≤160ms 透明度过渡（PRD §6.7） */
+@media (prefers-reduced-motion: reduce) {
+  .enter { animation: rm-fade 1ms forwards; }
+  .aurora::before, .aurora::after { animation: none; }
+  .breath { animation: none; }
+  .page-enter-active, .page-leave-active,
+  .modal-enter-active, .modal-leave-active {
+    transition: opacity 160ms var(--ease-standard);
+  }
+  .page-enter-from { transform: none; filter: none; }
+  .page-leave-to { transform: none; filter: none; }
+  .modal-enter-from, .modal-leave-to { transform: none; filter: none; }
+}
+@keyframes rm-fade { from { opacity: 0; } to { opacity: 1; } }
+
+/* 应用级特效开关（个人中心/顶栏切换）与 prefers-reduced-motion 同语义 */
+html.fx-off .enter { animation: rm-fade 1ms forwards; }
+html.fx-off .aurora::before, html.fx-off .aurora::after { animation: none; }
+html.fx-off .breath { animation: none; }

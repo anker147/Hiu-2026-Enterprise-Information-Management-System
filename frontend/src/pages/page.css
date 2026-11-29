@@ -1,0 +1,122 @@
+/* 各模块页共用骨架（PRD §6.3 布局 + §6.4 表格规范） */
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--card-gap);
+  padding-top: var(--sp-2);
+}
+.page-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--sp-4);
+}
+.page-title {
+  margin: 0;
+  font-size: var(--fs-20);
+  font-weight: 600;
+}
+.page-sub { margin: 4px 0 0; font-size: var(--fs-13); }
+.head-actions { display: flex; align-items: center; gap: 10px; }
+
+/* 筛选栏 */
+.filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.filter-input {
+  width: 220px;
+  padding: 8px 13px;
+  border-radius: var(--radius-input);
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg);
+  color: var(--text-primary);
+  font-size: var(--fs-13);
+  font-family: inherit;
+}
+.filter-input::placeholder { color: var(--text-tertiary); }
+.filter-input:focus {
+  outline: none;
+  border-color: rgba(var(--accent-rgb), 0.7);
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.25);
+}
+
+/* 玻璃表格（PRD §6.4：无实线、行 hover 加亮、表头 sticky 弱化） */
+.table-card { padding: var(--sp-2) var(--sp-3) !important; overflow: auto; }
+.g-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-13);
+}
+.g-table th {
+  position: sticky;
+  top: 0;
+  text-align: left;
+  padding: 10px 12px;
+  font-size: var(--fs-12);
+  font-weight: 500;
+  color: var(--text-tertiary);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  white-space: nowrap;
+}
+.g-table td {
+  padding: 11px 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.045);
+  color: var(--text-primary);
+}
+.g-table tbody tr { transition: background var(--dur-micro) var(--ease-standard); }
+.g-table tbody tr:hover { background: rgba(255, 255, 255, 0.045); }
+.g-table tbody tr:last-child td { border-bottom: none; }
+.td-strong { font-weight: 600; }
+.td-ops { white-space: nowrap; }
+.td-ops .op-btn {
+  display: inline-grid; place-items: center;
+  width: 26px; height: 26px; border-radius: 8px;
+  border: 1px solid var(--glass-border);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-secondary); cursor: pointer;
+  transition: all var(--dur-micro) var(--ease-standard);
+}
+.td-ops .op-btn:hover { color: var(--accent-to); background: rgba(255, 255, 255, 0.1); }
+.td-ops .op-btn + .op-btn { margin-left: 6px; }
+
+/* 头像（首字母渐变圆） */
+.avatar-dot {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--c1, #5B8CFF), var(--c2, #38BDF8));
+  color: #fff;
+  font-size: var(--fs-12);
+  font-weight: 600;
+}
+
+/* 分页（视觉占位） */
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  font-size: var(--fs-12);
+  color: var(--text-tertiary);
+}
+.pager .pg {
+  min-width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  border: 1px solid var(--glass-border);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-family: inherit;
+}
+.pager .pg.cur {
+  background: rgba(var(--accent-rgb), 0.18);
+  border-color: rgba(var(--accent-rgb), 0.4);
+  color: var(--text-primary);
+}

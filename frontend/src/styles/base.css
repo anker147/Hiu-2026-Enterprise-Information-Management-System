@@ -1,0 +1,100 @@
+/* 基础重置 + 全局背景（PRD §6.2 / §6.3） */
+* { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; }
+html { color-scheme: dark; }
+body {
+  background: var(--bg-gradient);
+  background-attachment: fixed;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: var(--fs-14);
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+
+::selection { background: rgba(91, 140, 255, 0.35); }
+
+/* 焦点环（可访问性，PRD §6.1 原则 1） */
+:focus-visible {
+  outline: 2px solid rgba(91, 140, 255, 0.55);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+/* 极光光斑：两层固定光晕缓慢漂移（周期 ≥ 30s） */
+.aurora {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+.aurora::before,
+.aurora::after {
+  content: "";
+  position: absolute;
+  width: 56vw;
+  height: 56vw;
+  border-radius: 50%;
+  filter: blur(90px);
+  opacity: 0.16;
+  will-change: transform;
+}
+.aurora::before {
+  background: radial-gradient(circle, var(--aurora-1), transparent 65%);
+  top: -18vw; left: -10vw;
+  animation: aurora-drift-a 46s var(--ease-standard) infinite alternate;
+}
+.aurora::after {
+  background: radial-gradient(circle, var(--aurora-2), transparent 65%);
+  bottom: -24vw; right: -12vw;
+  animation: aurora-drift-b 58s var(--ease-standard) infinite alternate;
+}
+@keyframes aurora-drift-a {
+  from { transform: translate3d(0, 0, 0) scale(1); }
+  to   { transform: translate3d(9vw, 7vh, 0) scale(1.12); }
+}
+@keyframes aurora-drift-b {
+  from { transform: translate3d(0, 0, 0) scale(1.05); }
+  to   { transform: translate3d(-8vw, -6vh, 0) scale(0.94); }
+}
+
+/* 滚动条（深色玻璃化） */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.10);
+  border-radius: 8px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover { background-color: rgba(255, 255, 255, 0.18); }
+
+/* 通用文字工具 */
+.text-secondary { color: var(--text-secondary); }
+.text-tertiary { color: var(--text-tertiary); }
+.num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+
+/* 状态徽标（PRD §6.4 标签规范） */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--radius-tag);
+  font-size: var(--fs-12);
+  font-weight: 500;
+  line-height: 1.6;
+}
+.badge.success { background: rgba(52, 211, 153, 0.15); color: var(--success); }
+.badge.warning { background: rgba(251, 191, 36, 0.15); color: var(--warning); }
+.badge.danger  { background: rgba(248, 113, 113, 0.15); color: var(--danger); }
+.badge.accent  { background: rgba(var(--accent-rgb), 0.15); color: var(--accent-to); }
+
+/* 降级：不支持 backdrop-filter 时玻璃退化为纯色半透明（PRD §6.7） */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass, .glass-card, .glass-btn, .glass-input, .dock, .topbar {
+    background-color: rgba(20, 26, 50, 0.85) !important;
+  }
+}

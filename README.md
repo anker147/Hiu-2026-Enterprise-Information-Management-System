@@ -22,7 +22,7 @@
 
 ## 🚀 快速开始
 
-**在线预览（无需安装）**：[https://anker147.github.io/Hiu-2026-Enterprise-Information-Management-System/app/](https://anker147.github.io/Hiu-2026-Enterprise-Information-Management-System/app/) —— GitHub Pages 直接托管构建产物（`docs/app/`），数据为全量 mock，无需后端。
+**在线预览（无需安装）**：[https://anker147.github.io/Hiu-2026-Enterprise-Information-Management-System/docs/app/](https://anker147.github.io/Hiu-2026-Enterprise-Information-Management-System/docs/app/) —— GitHub Pages 直接托管构建产物（`docs/app/`），数据为全量 mock，无需后端。
 
 本地运行：
 

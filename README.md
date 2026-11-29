@@ -22,6 +22,10 @@
 
 ## 🚀 快速开始
 
+**在线预览（无需安装）**：[https://anker147.github.io/Hiu-2026-Enterprise-Information-Management-System/app/](https://anker147.github.io/Hiu-2026-Enterprise-Information-Management-System/app/) —— GitHub Pages 直接托管构建产物（`docs/app/`），数据为全量 mock，无需后端。
+
+本地运行：
+
 ```bash
 git clone https://github.com/anker147/Hiu-2026-Enterprise-Information-Management-System.git
 cd Hiu-2026-Enterprise-Information-Management-System/frontend
@@ -29,6 +33,8 @@ npm install
 npm run dev        # http://localhost:5173（/api 代理到 localhost:8080）
 npm run build      # 产物 dist/，生产将由 Rust 后端托管（单 exe 交付）
 ```
+
+> Pages 预览更新方式：`cd frontend && npm run build && rm -rf ../docs/app && cp -r dist/* ../docs/app/`，提交推送后 Pages 自动重建。
 
 演示账号：`admin / admin123`（当前为 mock 登录，任意非空账号密码亦可进入）
 

@@ -1,26 +1,28 @@
 <script setup>
-import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue';
+import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { useAppStore } from '../stores/app';
+import { useToastStore } from '../stores/toast';
 
 /**
- * 资料相关性暗场板 v3 —— 1:1 对齐 69ism「Control AI Policy Platform」实拍帧：
- * 满幅深青绿暗场 + 点阵纹理；左侧紫色光球核心；发丝级谱线经方形中继
- * 扇出到右侧密集条目列（含子文档行增密）；右侧高详情玻璃面板
- * （份额环 + 关联 Top3）；角落统计芯片。fx 关 / reduced-motion → 停止脉动。
- * 数据为示例（folders / docs / links），接 GET /api/v1/files/relevance 后删除。
+ * 资料相关性暗场板 v5 —— 元素可自由拖拽 + 实心圆点沿线运动：
+ * - 光球 / 方形中继 / 条目卡均为响应式定位元素，可拖拽，谱线实时跟随重算
+ * - 线上运动光点改为小实心圆圈（SMIL animateMotion 沿路径运动）
+ * - 点击条目（未拖动时）联动下方筛选；fx 关 / reduced-motion → 光点隐藏
+ * - 数据为示例（folders / docs / links），接 GET /api/v1/files/relevance 后删除
  */
 const props = defineProps({
   folders: { type: Array, required: true },
   links: { type: Array, required: true },       // 分类间关联 [{ a, b, w }]
-  docs: { type: Object, default: () => ({}) }   // { 分类名: [文档名×2] } 子文档行（增密）
+  docs: { type: Object, default: () => ({}) }   // { 分类名: [文档名×2] }
 });
 const emit = defineEmits(['select']);
 
-const store = useAppStore();
 const hoverName = ref(null);
 const selected = ref(props.folders[0]?.name ?? '');
 const fx = computed(() => store.fxOn && !window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
+const store = useAppStore();
+const toast = useToastStore();
 const byName = computed(() => Object.fromEntries(props.folders.map((f) => [f.name, f])));
 const activeName = computed(() => hoverName.value || selected.value);
 const activeInfo = computed(() => byName.value[activeName.value] ?? null);
@@ -36,88 +38,246 @@ const activeRelations = computed(() => {
 });
 const total = computed(() => props.folders.reduce((a, b) => a + b.count, 0));
 
-/* —— 几何：DOM 量测后计算谱线（核心 → 中继 → 条目行左缘） —— */
+/* —— 布局状态：全部元素响应式定位，可拖拽 —— */
 const board = ref(null);
-const orbEl = ref(null);
-const svgEl = ref(null);
-const rowEls = new Map();
-const strands = ref([]); // { name, d, relayX, relayY, color, w }
+const boardW = ref(0);
+const boardH = ref(0);
+const orbPos = ref({ x: 96, y: 200 });
+
+const entryPos = ref(props.folders.map(() => ({ x: 0, y: 0 })));
+const ENTRY_W = 320;
+const ENTRY_H = 66;
+const ORB_R = 48;  // 球 CSS 盒 96×96 的半径（中心 = 左上角 + 48）
 let ro = null;
 
-function recompute() {
-  const b = board.value;
-  const svg = svgEl.value;
-  const orb = orbEl.value;
-  if (!b || !svg || !orb) return;
-  const bb = b.getBoundingClientRect();
-  const ob = orb.getBoundingClientRect();
-  const cx = ob.left + ob.width / 2 - bb.left;
-  const cy = ob.top + ob.height / 2 - bb.top;
-  svg.setAttribute('viewBox', `0 0 ${Math.round(bb.width)} ${Math.round(bb.height)}`);
-  const relayX = Math.round(bb.width * 0.52);
-
-  const out = [];
-  rowEls.forEach((el, name) => {
-    const rb = el.getBoundingClientRect();
-    const tx = rb.left - bb.left;
-    const ty = rb.top + 14 - bb.top; // 主行中线
-    const info = byName.value[name];
-    const w = Math.min(1, (info?.count ?? 1) / 64);
-    const d =
-      `M ${cx.toFixed(1)} ${cy.toFixed(1)} ` +
-      `C ${(cx + 70).toFixed(1)} ${(cy + (ty - cy) * 0.06).toFixed(1)}, ${(relayX - 130).toFixed(1)} ${ty.toFixed(1)}, ${relayX} ${ty.toFixed(1)} ` +
-      `S ${(tx - 70).toFixed(1)} ${ty.toFixed(1)}, ${tx.toFixed(1)} ${ty.toFixed(1)}`;
-    out.push({ name, d, relayX, relayY: ty, color: info?.colorB ?? '#38BDF8', w });
+function computeHome(W, H) {
+  const colX = Math.max(8, W - ENTRY_W - 28 - 272);  /* 预留右侧详情面板宽度，初始布局不重叠 */
+  const n = props.folders.length;
+  const step = (H - 40 - ENTRY_H) / Math.max(1, n - 1);
+  const orb = { x: 96, y: Math.round(H / 2) };
+  const entries = [];
+  props.folders.forEach((_, i) => {
+    const ey = Math.round(20 + i * step);
+    entries.push({ x: Math.round(colX), y: ey });
   });
-  strands.value = out;
+  return { orb, entries };
 }
 
-onMounted(() => {
-  nextTick(() => recompute());
-  setTimeout(recompute, 900);   // 字体/入场动画稳定后校准
-  setTimeout(recompute, 2200);
-  ro = new ResizeObserver(() => recompute());
-  if (board.value) ro.observe(board.value);
-});
-onUnmounted(() => ro?.disconnect());
+let homing = false;
+
+/** 图表归位：所有被拖走的元素弹性回初始位（快速甩动大球 2 次触发）。
+    动画用 CSS 过渡驱动（.board.homing 给 left/top 挂弹簧过渡），
+    不依赖 rAF —— 帧率饥饿环境下状态也即时到位。 */
+function goHome() {
+  if (homing) return;
+  homing = true;
+  board.value.classList.add('homing');
+  const home = computeHome(board.value.clientWidth, board.value.clientHeight);
+  orbPos.value = { ...home.orb };
+  entryPos.value = home.entries.map((p) => ({ ...p }));
+  userMoved = false;
+  setTimeout(() => {
+    board.value.classList.remove('homing');
+    homing = false;
+  }, 760);
+  toast.success('图表已归位');
+}
+
+let homed = false;
+let userMoved = false;
+let lastW = 0;
+
+function initLayout() {
+  const b = board.value;
+  if (!b) return;
+  boardW.value = b.clientWidth;
+  boardH.value = b.clientHeight;
+  const home = computeHome(b.clientWidth, b.clientHeight);
+  orbPos.value = { ...home.orb };
+  entryPos.value = home.entries.map((p) => ({ ...p }));
+  homed = true;
+  userMoved = false;
+}
+
+function clampPos(x, y, w, h) {
+  return {
+    x: Math.max(8, Math.min(boardW.value - w - 8, x)),
+    y: Math.max(8, Math.min(boardH.value - h - 8, y)),
+  };
+}
+
+/* —— 谱线：由元素位置实时计算（核心 → 中继 → 条目锚点） —— */
+const strands = computed(() =>
+  props.folders.map((f, i) => {
+    // 谱线起点 = 球心（orbPos 是元素左上角，需加半径才是视觉中心）
+    const o = { x: orbPos.value.x + ORB_R, y: orbPos.value.y + ORB_R };
+    const e = entryPos.value[i];
+    const ax = e.x;                    // 条目左缘中点为锚点
+    const ay = e.y + ENTRY_H / 2;
+    const w = Math.min(1, f.count / 64);
+    // 连线画法与 ConnectionLines 相同：横向 S 贝塞尔（控制点在两端锚点的中线 x 上），
+    // 永远干净入锚点，无过冲无打结
+    const mx = (o.x + ax) / 2;
+    const d =
+      `M ${o.x.toFixed(1)} ${o.y.toFixed(1)} ` +
+      `C ${mx.toFixed(1)} ${o.y.toFixed(1)}, ${mx.toFixed(1)} ${ay.toFixed(1)}, ${ax.toFixed(1)} ${ay.toFixed(1)}`;
+    // 中继芯片 = 贝塞尔中点（两端锚点的算术中点），恒在线上；不再可拖
+    const relay = { x: (o.x + ax) / 2, y: (o.y + ay) / 2 };
+    return { name: f.name, d, w, color: f.colorB, dur: (6 - w * 3.4).toFixed(1), relay };
+  })
+);
+
+const posStyle = (p) => ({ left: p.x + 'px', top: p.y + 'px' });
+
+/* —— 拖拽（光球 / 中继 / 条目通用） —— */
+const drag = ref(null); // { kind, index, dx, dy, moved }
+
+function onPointerDown(e) {
+  const t = e.target.closest('[data-drag]');
+  if (!t) return;
+  const kind = t.dataset.drag;
+  const index = Number(t.dataset.index ?? 0);
+  if (kind === 'orb') resetShake(e.clientX, performance.now());
+  const p = kind === 'orb' ? orbPos.value : entryPos.value[index];
+  drag.value = { kind, index, dx: e.clientX - p.x, dy: e.clientY - p.y, moved: false };
+  hoverName.value = kind === 'entry' ? props.folders[index].name : hoverName.value;
+  try { board.value.setPointerCapture(e.pointerId); } catch { /* 合成事件忽略 */ }
+}
+
+function onPointerMove(e) {
+  if (!drag.value) return;
+  const d = drag.value;
+  const p = d.kind === 'orb' ? orbPos.value : entryPos.value[d.index];
+  if (Math.abs(e.clientX - d.dx - p.x) + Math.abs(e.clientY - d.dy - p.y) > 4) {
+    d.moved = true;
+    userMoved = true;
+  }
+  const size = d.kind === 'orb' ? ORB_R * 2 : d.kind === 'relay' ? 36 : ENTRY_W;
+  const hsize = d.kind === 'orb' ? ORB_R * 2 : d.kind === 'relay' ? 26 : ENTRY_H;
+  const clamped = clampPos(e.clientX - d.dx, e.clientY - d.dy, size, hsize);
+  p.x = clamped.x;
+  p.y = clamped.y;
+  if (d.kind === 'orb') recordShake(e.clientX, performance.now());
+}
+
+/* —— 甩动手势 v2（按需求精确化）：
+   抓住大球后，指针快速进入左/右阈值区各 3 次（1.6s 窗口内、须交替进入），
+   每次进入要求"快速或加速度达标"（慢速漂移不算）→ 左右都满 3 次 → 图表归位 —— */
+const SHAKE_AMP = 52;      // 阈值区距抓取点距离（px）
+const SHAKE_WINDOW = 1600; // 手势总窗口（ms）
+const SHAKE_FAST = 10;     // 单次移动 ≥10px 视为"快速/有加速度"
+const shake = { center: 0, side: null, left: 0, right: 0, t0: 0, lastX: 0, lastDx: 0, lastT: 0 };
+
+function resetShake(centerX, now) {
+  shake.center = centerX;
+  shake.side = null;
+  shake.left = 0;
+  shake.right = 0;
+  shake.t0 = now;
+  shake.lastX = centerX;
+  shake.lastDx = 0;
+  shake.lastT = now;
+}
+
+function recordShake(x, now) {
+  if (homing) return;
+  if (now - shake.t0 > SHAKE_WINDOW) resetShake(shake.center, now);  // 超出窗口：整段重算
+  const dx = x - shake.lastX;
+  const dt = Math.max(1, now - shake.lastT);
+  const speed = Math.abs(dx) / dt;                                   // px/ms
+  const accel = Math.abs(Math.abs(dx) - Math.abs(shake.lastDx));     // 加速度近似（相邻事件位移差）
+  const vigorous = speed > 0.5 || accel > SHAKE_FAST;                // 快速 或 加速度达标
+  if (x < shake.center - SHAKE_AMP && shake.side !== 'left') {
+    if (vigorous) { shake.side = 'left'; shake.left += 1; }
+  } else if (x > shake.center + SHAKE_AMP && shake.side !== 'right') {
+    if (vigorous) { shake.side = 'right'; shake.right += 1; }
+  }
+  if (shake.left >= 2 && shake.right >= 2) {
+    shake.left = 0;
+    shake.right = 0;
+    goHome();
+  }
+  shake.lastX = x;
+  shake.lastDx = dx;
+  shake.lastT = now;
+}
+
+function onPointerUp() {
+  const d = drag.value;
+  if (d && !d.moved && d.kind === 'entry') {
+    const f = props.folders[d.index];
+    if (f) tap(f.name);
+  }
+  drag.value = null;
+}
 
 function tap(name) {
   selected.value = name;
   emit('select', name);
 }
 
-const setRowRef = (name) => (el) => { if (el) rowEls.set(name, el); else rowEls.delete(name); };
+/* —— 尺寸自适应：
+    路由过渡/首次挂载时板会出现瞬时小尺寸，用它算布局或钳位会把元素永久压扁
+    （条目列跑到左边缘、球叠到条目上的根因）。规则：
+    - 宽/高低于合理阈值（400×300）→ 忽略本次事件
+    - 尚未布局 / 宽度变化且用户没拖过 → 重新铺家
+    - 用户拖过 → 只钳位，保留用户摆位 —— */
+function onResize() {
+  const b = board.value;
+  if (!b) return;
+  const W = b.clientWidth;
+  const H = b.clientHeight;
+  if (W < 400 || H < 300) return;
+  const widthChanged = Math.abs(W - lastW) > 2;
+  lastW = W;
+  boardW.value = W;
+  boardH.value = H;
+  if (!homed || (!userMoved && widthChanged)) {
+    initLayout();
+    return;
+  }
+  orbPos.value = clampPos(orbPos.value.x, orbPos.value.y, ORB_R * 2, ORB_R * 2);
+  entryPos.value = entryPos.value.map((p) => clampPos(p.x, p.y, ENTRY_W, ENTRY_H));
+}
+
+
+onMounted(() => {
+  initLayout();
+  ro = new ResizeObserver(onResize);
+  ro.observe(board.value);
+});
+onUnmounted(() => ro?.disconnect());
 </script>
 
 <template>
-  <div ref="board" class="board">
-    <!-- 点阵纹理 + 暗角 -->
+  <div ref="board" class="board"
+       @pointerdown="onPointerDown"
+       @pointermove="onPointerMove"
+       @pointerup="onPointerUp"
+       @pointercancel="onPointerUp">
     <div class="board-dots" aria-hidden="true"></div>
     <div class="board-vignette" aria-hidden="true"></div>
 
-    <!-- 谱线层 -->
-    <svg ref="svgEl" class="wires" aria-hidden="true">
+    <!-- 谱线层：位置变化实时重算 -->
+    <svg class="wires" :viewBox="`0 0 ${boardW} ${boardH}`" preserveAspectRatio="none" aria-hidden="true">
       <g v-for="s in strands" :key="s.name" class="strand" :class="{ hot: activeName === s.name }">
         <path :d="s.d" class="wire-ghost" />
         <path :d="s.d" class="wire" :style="{ strokeWidth: (0.7 + s.w * 1.1).toFixed(2) }" />
-        <path
-          v-if="fx"
-          :d="s.d"
-          class="wire-pulse"
-          :style="{
-            animationDuration: (6 - s.w * 3.4).toFixed(1) + 's',
-            opacity: activeName === s.name ? 1 : 0.4,
-          }"
-        />
-        <!-- 中继方块 -->
-        <rect :x="s.relayX - 18" :y="s.relayY - 13" width="36" height="26" rx="7" class="relay-box"
-              :class="{ hot: activeName === s.name }" />
-        <text :x="s.relayX" :y="s.relayY + 4.5" text-anchor="middle" class="relay-num">{{ byName[s.name]?.count }}</text>
+        <!-- 线上运动的小实心圆圈（SMIL 沿路径运动，拖动元素时跟随新路径） -->
+        <circle v-if="fx" r="2.6" class="pulse-dot">
+          <animateMotion :dur="s.dur + 's'" repeatCount="indefinite" :path="s.d" />
+        </circle>
       </g>
     </svg>
 
-    <!-- 核心光球 -->
-    <div ref="orbEl" class="orb" @click="tap(props.folders[0]?.name)">
+    <!-- 核心光球（可拖拽） -->
+    <div
+      class="orb draggable"
+      data-drag="orb"
+      :style="posStyle(orbPos)"
+      @mouseenter="hoverName = folders[0]?.name"
+      @mouseleave="hoverName = null"
+    >
       <div class="orb-glow" aria-hidden="true"></div>
       <div class="orb-body">
         <span class="orb-num num">{{ total }}</span>
@@ -125,31 +285,40 @@ const setRowRef = (name) => (el) => { if (el) rowEls.set(name, el); else rowEls.
       </div>
     </div>
 
-    <!-- 右侧条目列（含子文档行，增密） -->
-    <div class="entries">
-      <div
-        v-for="e in folders"
-        :key="e.name"
-        :ref="setRowRef(e.name)"
-        class="entry"
-        :class="{ active: activeName === e.name }"
-        @mouseenter="hoverName = e.name"
-        @mouseleave="hoverName = null"
-        @click="tap(e.name)"
-      >
-        <div class="entry-main">
-          <span class="entry-dot" :style="{ background: e.colorB }"></span>
-          <span class="entry-name">{{ e.name }}</span>
-          <span class="entry-bar"><i :style="{ width: Math.min(100, (e.count / 64) * 100) + '%', background: e.colorB }"></i></span>
-          <span class="entry-count num">{{ e.count }}<i>份</i></span>
-        </div>
-        <div class="entry-sub text-tertiary">
-          <span v-for="(d, di) in (docs[e.name] || [])" :key="di" class="sub-doc">{{ d }}</span>
-        </div>
+    <!-- 方形中继标记（位置 = 各自谱线贝塞尔中点，只读） -->
+    <div
+      v-for="(s, i) in strands"
+      :key="'r' + s.name"
+      class="relay"
+      :style="{ left: s.relay.x - 18 + 'px', top: s.relay.y - 13 + 'px' }"
+    >
+      <span class="relay-num num">{{ folders[i].count }}</span>
+    </div>
+
+    <!-- 条目卡（可拖拽；点击联动筛选） -->
+    <div
+      v-for="(f, i) in folders"
+      :key="'e' + f.name"
+      class="entry draggable"
+      data-drag="entry"
+      :data-index="i"
+      :style="posStyle(entryPos[i])"
+      :class="{ active: activeName === f.name }"
+      @mouseenter="hoverName = f.name"
+      @mouseleave="hoverName = null"
+    >
+      <div class="entry-main">
+        <span class="entry-dot" :style="{ background: f.colorB }"></span>
+        <span class="entry-name">{{ f.name }}</span>
+        <span class="entry-bar"><i :style="{ width: Math.min(100, (f.count / 64) * 100) + '%', background: f.colorB }"></i></span>
+        <span class="entry-count num">{{ f.count }}<i>份</i></span>
+      </div>
+      <div class="entry-sub text-tertiary">
+        <span v-for="(d, di) in (docs[f.name] || [])" :key="di" class="sub-doc">{{ d }}</span>
       </div>
     </div>
 
-    <!-- 右侧高详情面板 -->
+    <!-- 详情面板（固定，不参与拖拽） -->
     <aside class="detail">
       <p class="dt-kicker text-tertiary">CATEGORY · 分类详情</p>
       <p class="dt-name">{{ activeInfo?.name ?? '—' }}</p>
@@ -184,12 +353,12 @@ const setRowRef = (name) => (el) => { if (el) rowEls.set(name, el); else rowEls.
       <span class="chip num">总份数 {{ total }}</span>
       <span class="chip num">分类 {{ folders.length }}</span>
       <span class="chip num hot">本周新增 +5</span>
+      <span class="chip">元素可拖拽</span>
     </div>
   </div>
 </template>
 
 <style scoped>
-/* —— 满幅暗场板（对齐参考帧的深青绿任务控制台） —— */
 .board {
   position: relative;
   min-height: 560px;
@@ -199,6 +368,7 @@ const setRowRef = (name) => (el) => { if (el) rowEls.set(name, el); else rowEls.
     radial-gradient(900px 480px at 30% 55%, #0E1D19 0%, transparent 60%),
     linear-gradient(155deg, #0A1713 0%, #071009 60%, #05100D 100%);
   isolation: isolate;
+  touch-action: none;
 }
 .board-dots {
   position: absolute;
@@ -225,50 +395,32 @@ const setRowRef = (name) => (el) => { if (el) rowEls.set(name, el); else rowEls.
   filter: drop-shadow(0 0 3px rgba(140, 230, 200, 0.45));
 }
 .strand.hot .wire { stroke: rgba(235, 255, 248, 0.95); }
-.wire-pulse {
-  fill: none;
-  stroke: rgba(235, 255, 248, 0.95);
-  stroke-linecap: round;
-  stroke-dasharray: 5 52;
-  filter: drop-shadow(0 0 5px rgba(160, 255, 220, 0.9));
-  animation: board-pulse 4.5s linear infinite;
-}
-@keyframes board-pulse { to { stroke-dashoffset: -114; } }
 
-/* 中继方块 */
-.relay-box {
-  fill: rgba(10, 24, 19, 0.92);
-  stroke: rgba(190, 235, 220, 0.3);
-  transition: all 200ms var(--ease-standard);
-}
-.relay-box.hot {
-  fill: rgba(24, 48, 40, 0.95);
-  stroke: rgba(210, 250, 235, 0.85);
-}
-.relay-num {
-  fill: rgba(226, 248, 240, 0.9);
-  font-size: 11px;
-  font-weight: 600;
-  font-family: var(--font-mono);
-  pointer-events: none;
+/* 沿线运动的小实心圆圈 */
+.pulse-dot {
+  fill: rgba(240, 255, 250, 0.96);
+  filter: drop-shadow(0 0 4px rgba(170, 255, 225, 0.9));
 }
 
-/* 核心光球（紫核，对齐参考） */
+/* 可拖拽元素通用 */
+.draggable { position: absolute; cursor: grab; user-select: none; }
+.draggable:active { cursor: grabbing; }
+/* 归位动画：CSS 过渡驱动，不依赖 rAF（帧率饥饿环境同样生效） */
+.board.homing .draggable {
+  transition: left 700ms var(--ease-spring), top 700ms var(--ease-spring);
+}
+
+/* 核心光球 */
 .orb {
-  position: absolute;
-  left: 56px;
-  top: 50%;
-  transform: translateY(-50%);
   width: 96px;
   height: 96px;
   display: grid;
   place-items: center;
-  cursor: pointer;
   z-index: 2;
 }
 .orb-glow {
   position: absolute;
-  inset: -34px;
+  inset: -30px;
   border-radius: 50%;
   background: radial-gradient(circle,
     rgba(201, 184, 255, 0.75) 0%,
@@ -276,41 +428,43 @@ const setRowRef = (name) => (el) => { if (el) rowEls.set(name, el); else rowEls.
     rgba(91, 111, 255, 0.22) 58%,
     transparent 74%);
   filter: blur(6px);
-  animation: orb-breath 5s var(--ease-standard) infinite;
+  pointer-events: none;
 }
-@keyframes orb-breath {
-  0%, 100% { opacity: 0.8; transform: scale(1); }
-  50% { opacity: 1; transform: scale(1.07); }
-}
-.orb-body {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 1px;
-}
+.orb-body { position: relative; display: flex; flex-direction: column; align-items: center; gap: 1px; }
 .orb-num { color: #fff; font-size: 17px; font-weight: 700; text-shadow: 0 0 12px rgba(200, 184, 255, 0.9); }
 .orb-label { color: rgba(235, 240, 255, 0.85); font-size: 11px; }
 
-/* 条目列（右侧 34% 宽） */
-.entries {
+/* 方形中继 */
+.relay {
   position: absolute;
-  right: 304px;   /* 让位右侧详情面板（264 + 间距） */
-  top: 24px;
-  bottom: 64px;
-  width: 320px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+  width: 36px;
+  height: 26px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  background: rgba(10, 24, 19, 0.92);
+  border: 1px solid rgba(190, 235, 220, 0.3);
   z-index: 2;
+  pointer-events: none;
 }
+.relay-num {
+  color: rgba(226, 248, 240, 0.9);
+  font-size: 11px;
+  font-weight: 600;
+  font-family: var(--font-mono);
+  pointer-events: none;
+}
+
+/* 条目卡 */
 .entry {
+  width: 320px;
+  height: 66px;
   border-radius: 11px;
   padding: 7px 12px 6px;
   background: rgba(255, 255, 255, 0.045);
   border: 1px solid rgba(190, 235, 220, 0.1);
-  cursor: pointer;
-  transition: all 200ms var(--ease-standard);
+  z-index: 2;
+  transition: background 200ms var(--ease-standard), border-color 200ms var(--ease-standard), box-shadow 200ms var(--ease-standard);
 }
 .entry:hover, .entry.active {
   background: rgba(190, 235, 220, 0.09);
@@ -345,7 +499,7 @@ const setRowRef = (name) => (el) => { if (el) rowEls.set(name, el); else rowEls.
   border: 1px solid rgba(190, 235, 220, 0.08);
 }
 
-/* 详情面板（右侧高玻璃） */
+/* 详情面板（固定） */
 .detail {
   position: absolute;
   right: 24px;
@@ -399,6 +553,6 @@ const setRowRef = (name) => (el) => { if (el) rowEls.set(name, el); else rowEls.
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .wire-pulse, .orb-glow { animation: none; }
+  .pulse-dot { display: none; }
 }
 </style>

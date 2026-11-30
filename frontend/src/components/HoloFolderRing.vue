@@ -56,24 +56,31 @@ let running = false;
 function applyRotation() {
   if (!ringEl.value) return;
   ringEl.value.style.transform = `rotateX(-8deg) rotateY(${rotation}deg)`;
-  // 逐项景深透明度：写在子面上而非 .holo-item —— opacity<1 是分组属性，
-  // 会强制 preserve-3d 元素扁平化，导致背面 backface-visibility 失效（镜像字问题）
+  // 逐项景深透明度：只写叶子元素。preserve-3d 容器（.holo-face.front）一旦
+  // opacity<1 会作为分组属性强制扁平化整棵子树 —— 磨砂前袋的 backdrop-filter
+  // 采样链随之断裂（转到非正前位置时磨砂遮罩变透明的根因）。
   itemEls.forEach((el) => {
     const a = Number(el.dataset.angle);
     const cos = Math.cos(((a + rotation) * Math.PI) / 180);
     const v = 0.28 + 0.72 * Math.max(0, cos);
     if (!el._faces) {
       el._faces = {
-        front: el.querySelector('.holo-face.front'),
-        back: el.querySelector('.holo-face.back'),
+        folderBack: el.querySelector('.folder-back'),
+        paper1: el.querySelector('.folder-paper.p1'),
+        paper2: el.querySelector('.folder-paper.p2'),
+        pocket: el.querySelector('.folder-pocket'),
+        backFace: el.querySelector('.holo-face.back'),
         label: el.querySelector('.holo-label'),
       };
     }
     // 面向用户的文件夹（±70°）标记为可激活：可点击 + 悬停开袋
     el.classList.toggle('is-visible', cos >= VISIBILITY_COS);
-    const { front, back, label } = el._faces;
-    if (front) front.style.opacity = v.toFixed(3);
-    if (back) back.style.opacity = (v * 0.55).toFixed(3);
+    const { folderBack, paper1, paper2, pocket, backFace, label } = el._faces;
+    if (folderBack) folderBack.style.opacity = v.toFixed(3);
+    if (paper1) paper1.style.opacity = v.toFixed(3);
+    if (paper2) paper2.style.opacity = v.toFixed(3);
+    if (pocket) pocket.style.opacity = v.toFixed(3);
+    if (backFace) backFace.style.opacity = (v * 0.55).toFixed(3);
     if (label) label.style.opacity = (0.3 + 0.7 * Math.max(0, cos)).toFixed(3);
   });
 }
@@ -395,6 +402,7 @@ const front = computed(() => props.folders[frontIndex.value] ?? props.folders[0]
   border-radius: 8px;
   backface-visibility: hidden;
   border: 1px solid rgba(255, 255, 255, 0.2);
+  filter: blur(1.3px);  /* 纸张柔焦：替代 backdrop-filter 的"磨砂内容"，任意角度零错位 */
   transition: transform 380ms var(--ease-spring);
 }
 .folder-paper::after {
@@ -421,7 +429,7 @@ const front = computed(() => props.folders[frontIndex.value] ?? props.folders[0]
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.26);
 }
 
-/* 3) 磨砂前袋：backdrop-filter 把彩纸真糊成磨砂（3D 叶子节点，安全） */
+/* 3) 磨砂前袋：高遮盖 wash + 纸张柔焦合成磨砂质感（不用 backdrop-filter，旋转零错位） */
 .folder-pocket {
   position: absolute;
   left: 0;
@@ -440,23 +448,21 @@ const front = computed(() => props.folders[frontIndex.value] ?? props.folders[0]
   width: 58px;
   height: 16px;
   border-radius: 8px 12px 0 0;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.32), rgba(255, 255, 255, 0.16));
-  border: 1px solid color-mix(in srgb, var(--fb) 38%, rgba(255, 255, 255, 0.22));
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.28));
+  border: 1px solid color-mix(in srgb, var(--fb) 38%, rgba(255, 255, 255, 0.26));
   border-bottom: none;
-  -webkit-backdrop-filter: blur(6px) saturate(130%);
-  backdrop-filter: blur(6px) saturate(130%);
 }
 .pocket-main {
   position: absolute;
   inset: 0;
   border-radius: 12px 12px 14px 14px;
+  /* 假磨砂 wash（不依赖 backdrop-filter）：纸张已自带柔焦，此处高遮盖白雾
+     在任何旋转角度都零采样错位 */
   background: linear-gradient(165deg,
-    rgba(255, 255, 255, 0.3),
-    rgba(255, 255, 255, 0.1) 55%,
-    rgba(238, 246, 255, 0.17));
-  border: 1px solid color-mix(in srgb, var(--fb) 40%, rgba(255, 255, 255, 0.22));
-  -webkit-backdrop-filter: blur(14px) saturate(140%);
-  backdrop-filter: blur(14px) saturate(140%);
+    rgba(255, 255, 255, 0.52),
+    rgba(255, 255, 255, 0.26) 55%,
+    rgba(238, 246, 255, 0.34));
+  border: 1px solid color-mix(in srgb, var(--fb) 40%, rgba(255, 255, 255, 0.26));
   box-shadow:
     0 12px 26px rgba(0, 0, 0, 0.38),
     inset 0 1px 0 rgba(255, 255, 255, 0.3),

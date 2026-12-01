@@ -67,21 +67,21 @@ export const attendance = {
 };
 
 export const files = [
-  { id: 1, name: 'EIMS-需求规格说明书-v1.2.pdf', cat: '项目文档', size: '2.4 MB', owner: '于航', time: '今天 09:41' },
-  { id: 2, name: '接口契约-API-v1.docx', cat: '项目文档', size: '318 KB', owner: '林岸', time: '昨天 16:20' },
-  { id: 3, name: 'UI-玻璃拟态设计规范.md', cat: '项目文档', size: '46 KB', owner: '于航', time: '昨天 11:05' },
-  { id: 4, name: '测试用例-审批流.xlsx', cat: '项目文档', size: '96 KB', owner: '裴照', time: '11-27 15:12' },
-  { id: 5, name: '2026 劳动合同模板-新版.pdf', cat: '合同档案', size: '1.1 MB', owner: '苏禾', time: '11-25 10:02' },
-  { id: 6, name: '市场部渠道合作协议.docx', cat: '合同档案', size: '204 KB', owner: '陈拓', time: '11-21 14:37' },
-  { id: 7, name: '11月费用明细表.xlsx', cat: '财务报表', size: '155 KB', owner: '云岫', time: '今天 08:55' },
-  { id: 8, name: 'Q4 预算执行分析.pptx', cat: '财务报表', size: '5.8 MB', owner: '顾晚', time: '11-27 09:18' },
-  { id: 9, name: '员工花名册-11月.xlsx', cat: '人事档案', size: '88 KB', owner: '苏禾', time: '11-26 17:44' },
-  { id: 10, name: '入职指引-2026修订版.pdf', cat: '人事档案', size: '980 KB', owner: '苏禾', time: '11-19 11:26' },
-  { id: 11, name: '1118 需求评审会纪要.docx', cat: '会议纪要', size: '76 KB', owner: '林岸', time: '11-18 14:02' },
-  { id: 12, name: '1125 周会纪要.docx', cat: '会议纪要', size: '64 KB', owner: '于航', time: '今天 09:12' },
-  { id: 13, name: '考勤管理制度-2026修订.pdf', cat: '规章制度', size: '412 KB', owner: '苏禾', time: '11-20 10:40' },
-  { id: 14, name: '新员工入职培训-day1.pptx', cat: '培训资料', size: '6.2 MB', owner: '白棠', time: '11-18 09:30' },
-  { id: 15, name: '团队建设活动照片包.zip', cat: '图片素材', size: '18.4 MB', owner: '陈拓', time: '11-15 18:22' },
+  { id: 1, name: 'EIMS-需求规格说明书-v1.2.pdf', cat: '项目文档', size: '2.4 MB', owner: '于航', time: '今天 09:41', tags: ['需求', 'EIMS', '接口'], refs: [2, 3] },
+  { id: 2, name: '接口契约-API-v1.docx', cat: '项目文档', size: '318 KB', owner: '林岸', time: '昨天 16:20', tags: ['接口', 'API', '需求'], refs: [1] },
+  { id: 3, name: 'UI-玻璃拟态设计规范.md', cat: '项目文档', size: '46 KB', owner: '于航', time: '昨天 11:05', tags: ['设计', 'UI', '规范'] },
+  { id: 4, name: '测试用例-审批流.xlsx', cat: '项目文档', size: '96 KB', owner: '裴照', time: '11-27 15:12', tags: ['测试', '审批', '需求'], refs: [1] },
+  { id: 5, name: '2026 劳动合同模板-新版.pdf', cat: '合同档案', size: '1.1 MB', owner: '苏禾', time: '11-25 10:02', tags: ['合同', '人事', '模板'] },
+  { id: 6, name: '市场部渠道合作协议.docx', cat: '合同档案', size: '204 KB', owner: '陈拓', time: '11-21 14:37', tags: ['合同', '市场', '渠道'] },
+  { id: 7, name: '11月费用明细表.xlsx', cat: '财务报表', size: '155 KB', owner: '云岫', time: '今天 08:55', tags: ['财务', '费用', '报表'] },
+  { id: 8, name: 'Q4 预算执行分析.pptx', cat: '财务报表', size: '5.8 MB', owner: '顾晚', time: '11-27 09:18', tags: ['财务', '预算', '报表'], refs: [7] },
+  { id: 9, name: '员工花名册-11月.xlsx', cat: '人事档案', size: '88 KB', owner: '苏禾', time: '11-26 17:44', tags: ['人事', '员工', '制度'] },
+  { id: 10, name: '入职指引-2026修订版.pdf', cat: '人事档案', size: '980 KB', owner: '苏禾', time: '11-19 11:26', tags: ['人事', '入职', '培训'] },
+  { id: 11, name: '1118 需求评审会纪要.docx', cat: '会议纪要', size: '76 KB', owner: '林岸', time: '11-18 14:02', tags: ['会议', '需求', '纪要'], refs: [1, 12] },
+  { id: 12, name: '1125 周会纪要.docx', cat: '会议纪要', size: '64 KB', owner: '于航', time: '今天 09:12', tags: ['会议', '纪要', '周会'], refs: [11] },
+  { id: 13, name: '考勤管理制度-2026修订.pdf', cat: '规章制度', size: '412 KB', owner: '苏禾', time: '11-20 10:40', tags: ['制度', '考勤', '人事'] },
+  { id: 14, name: '新员工入职培训-day1.pptx', cat: '培训资料', size: '6.2 MB', owner: '白棠', time: '11-18 09:30', tags: ['培训', '入职', '人事'], refs: [10] },
+  { id: 15, name: '团队建设活动照片包.zip', cat: '图片素材', size: '18.4 MB', owner: '陈拓', time: '11-15 18:22', tags: ['活动', '图片', '团队'], refs: [99] },
 ];
 
 export const logs = [

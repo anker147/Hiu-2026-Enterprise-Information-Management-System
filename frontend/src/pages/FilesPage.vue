@@ -8,6 +8,7 @@ import { useToastStore } from '../stores/toast';
 import { useAppStore } from '../stores/app';
 import { files as seedFiles, folders } from '../mock/data';
 import RelevanceGraph from '../components/RelevanceGraph.vue';
+import RelevanceInsight from '../components/RelevanceInsight.vue';
 
 /** 资料库（PRD §4.11 / §8.5）：分类 + 相关性图谱 + 拖拽上传（mock，鉴权端点待接） */
 const toast = useToastStore();
@@ -75,6 +76,9 @@ function remove(f) {
 
     <!-- 资料相关性暗场板（1:1 对齐 Control AI 参考帧；点击条目联动下方筛选） -->
     <RelevanceGraph :folders="folders" :links="fileLinks" :docs="docsByCat" @select="onGraphSelect" />
+
+    <!-- 关系洞察 + 问图谱（新增：图谱推理与本地问答，见 lib/relevance/graph.js） -->
+    <RelevanceInsight :folders="folders" :files="list" />
 
     <!-- 拖拽上传区（PRD §6.4 上传控件：玻璃虚线框，拖入 accent 发光） -->
     <div

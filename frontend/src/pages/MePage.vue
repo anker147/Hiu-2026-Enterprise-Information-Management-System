@@ -1,5 +1,6 @@
 <script setup>
 import { ref, computed } from 'vue';
+import { useRouter } from 'vue-router';
 import GlassCard from '../components/GlassCard.vue';
 import GlassButton from '../components/GlassButton.vue';
 import Segmented from '../components/Segmented.vue';
@@ -7,9 +8,10 @@ import AppIcon from '../components/AppIcon.vue';
 import MicroSwitch from '../components/MicroSwitch.vue';
 import { useAppStore } from '../stores/app';
 import { useToastStore } from '../stores/toast';
-import { approvals, tasks } from '../mock/data';
+import { approvals, tasks, employees } from '../mock/data';
 
-/** 个人中心（PRD §4.9）：名片卡 + 改密 + 快捷回顾 + 特效开关 */
+/** 个人中心（PRD §4.9）：个人信息卡 + 基础资料 + 页签区 + 常驻考勤概览 */
+const router = useRouter();
 const store = useAppStore();
 const toast = useToastStore();
 const tab = ref('apps');
@@ -18,6 +20,66 @@ const myApps = approvals.mine;
 const myTasks = tasks.filter((t) => t.assignee === '于航');
 const doneTasks = computed(() => myTasks.filter((t) => t.progress === 100).length);
 
+// ── 我的申请：全部 / 已通过 / 已驳回 ──
+const appFilters = [
+  { key: 'all', label: '全部' },
+  { key: 'passed', label: '已通过' },
+  { key: 'rejected', label: '已驳回' },
+];
+const appFilter = ref('all');
+const filteredApps = computed(() =>
+  appFilter.value === 'all'
+    ? myApps
+    : myApps.filter((a) =>
+        appFilter.value === 'passed' ? a.state === '已通过' : a.state === '已驳回',
+      ),
+);
+
+// ── 我的任务：三态展示（待开始 / 进行中 / 已完成）──
+function taskState(t) {
+  if (t.progress >= 100 || t.status === '已完成') return '已完成';
+  if (t.progress <= 0) return '待开始';
+  return '进行中';
+}
+function taskStateClass(s) {
+  return s === '已完成' ? 'pass' : s === '待开始' ? 'idle' : 'doing';
+}
+function appStateClass(s) {
+  return s === '已通过' ? 'pass' : s === '已驳回' ? 'reject' : 'doing';
+}
+
+// ── 基础资料（示例数据；接 API 后从 /api/v1/users/me 获取）──
+const meEmployee = computed(() => employees.find((e) => e.name === store.user?.name) || employees[0]);
+const profileMeta = computed(() => [
+  { label: '手机号', value: '138 **** 6621' },
+  { label: '邮箱', value: 'yu.hang@hiu-eims.cn' },
+  { label: '入职日期', value: meEmployee.value?.hired || '—' },
+]);
+
+// ── 近期考勤概览（示例数据，口径与考勤页一致：18/21 工作日）──
+const monthRate = 86;
+const lateCount = 2;
+const missCount = 1;
+const weekRates = [100, 95, 100, 88, 100, 92, 86];
+const weekLabels = ['11-23', '11-24', '11-25', '11-26', '11-27', '11-28', '11-29'];
+const CHART_W = 600;
+const CHART_H = 150;
+const TOP = 12;
+const BOTTOM = 18;
+const weekPoints = weekRates.map((v, i) => ({
+  x: 20 + (i * (CHART_W - 40)) / (weekRates.length - 1),
+  y: TOP + ((100 - v) / 100) * (CHART_H - TOP - BOTTOM),
+  v,
+  label: weekLabels[i],
+}));
+const weekLine = weekPoints.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+const weekArea = `20,${CHART_H - BOTTOM} ${weekLine} ${CHART_W - 20},${CHART_H - BOTTOM}`;
+
+function goAttendance() {
+  router.push('/attendance');
+}
+
+// ── 修改密码（保留原校验逻辑）──
 const pwd = ref({ old: '', new: '', confirm: '' });
 function changePwd() {
   const { old: o, new: n, confirm: c } = pwd.value;
@@ -35,7 +97,7 @@ function onFx() {
 </script>
 
 <template>
-  <div class="page">
+  <div class="page me-page">
     <div class="page-head">
       <div>
         <h1 class="page-title">个人中心</h1>
@@ -44,65 +106,188 @@ function onFx() {
     </div>
 
     <div class="me-grid">
-      <!-- 名片卡 -->
-      <GlassCard class="profile-card" tilt :hoverable="false">
-        <div class="profile-avatar">{{ (store.user?.name || '?').slice(0, 1) }}</div>
-        <h2 class="profile-name">{{ store.user?.name }}</h2>
-        <p class="text-tertiary profile-role">{{ store.user?.position }} · {{ store.user?.deptName }}</p>
-        <div class="profile-stats">
-          <div class="ps-item"><span class="ps-num num">{{ myTasks.length }}</span><span class="ps-label text-tertiary">任务</span></div>
-          <div class="ps-item"><span class="ps-num num">{{ doneTasks.length }}</span><span class="ps-label text-tertiary">已完成</span></div>
-          <div class="ps-item"><span class="ps-num num">{{ myApps.length }}</span><span class="ps-label text-tertiary">申请</span></div>
-        </div>
-        <div class="fx-row">
-          <span class="text-secondary">界面特效（粒子 / 3D / 液态动效）</span>
-          <MicroSwitch :model-value="store.fxOn" label="界面特效" @update:model-value="onFx" />
-        </div>
-      </GlassCard>
+      <!-- 左列：名片卡 + 基础资料 -->
+      <div class="me-left">
+        <GlassCard class="glass-panel profile-card" tilt :hoverable="false">
+          <div class="card-head profile-head">
+            <h2 class="card-title">基础信息</h2>
+            <AppIcon name="user" :size="16" />
+          </div>
+          <div class="profile-avatar">{{ (store.user?.name || '管理员').slice(0, 1) }}</div>
+          <h2 class="profile-name">{{ store.user?.name || '管理员' }}</h2>
+          <p class="text-tertiary profile-role">{{ store.user?.position || '系统管理员' }} · {{ store.user?.deptName || '管理部' }}</p>
+          <div class="profile-stats">
+            <div class="ps-item"><span class="ps-num num">{{ myTasks.length }}</span><span class="ps-label text-tertiary">任务</span></div>
+            <div class="ps-item"><span class="ps-num num">{{ doneTasks }}</span><span class="ps-label text-tertiary">已完成</span></div>
+            <div class="ps-item"><span class="ps-num num">{{ myApps.length }}</span><span class="ps-label text-tertiary">申请</span></div>
+          </div>
+          <div class="fx-row">
+            <span class="text-secondary">界面特效（粒子 / 3D / 液态动效）</span>
+            <MicroSwitch :model-value="store.fxOn" label="界面特效" @update:model-value="onFx" />
+          </div>
+        </GlassCard>
 
-      <!-- 右侧页签 -->
+        <GlassCard class="glass-panel meta-card" :hoverable="false" :delay="60">
+          <div class="card-head">
+            <h2 class="card-title">个人资料</h2>
+            <AppIcon name="user" :size="16" />
+          </div>
+          <div class="meta-list">
+            <div v-for="m in profileMeta" :key="m.label" class="meta-item">
+              <span class="meta-label text-tertiary">{{ m.label }}</span>
+              <span class="meta-value">{{ m.value }}</span>
+            </div>
+          </div>
+        </GlassCard>
+      </div>
+
+      <!-- 右列：上半页签区 + 下半常驻考勤概览 -->
       <div class="me-right">
-        <Segmented
-          :model-value="tab"
-          :tabs="[
-            { key: 'apps', label: '我的申请', badge: myApps.length },
-            { key: 'tasks', label: '我的任务', badge: myTasks.length },
-            { key: 'pwd', label: '修改密码' },
-          ]"
-          @update:model-value="tab = $event"
-        />
+        <div class="tab-zone">
+          <Segmented
+            :model-value="tab"
+            :tabs="[
+              { key: 'apps', label: '我的申请', badge: myApps.length },
+              { key: 'tasks', label: '我的任务', badge: myTasks.length },
+              { key: 'pwd', label: '修改密码' },
+            ]"
+            @update:model-value="tab = $event"
+          />
 
-        <GlassCard v-if="tab === 'apps'" class="list-card" :hoverable="false">
-          <div v-for="a in myApps" :key="a.id" class="row-item">
-            <span class="badge accent">{{ a.type }}</span>
-            <span class="row-main text-secondary">{{ a.start }} → {{ a.end }} · {{ a.reason }}</span>
-            <span class="badge" :class="a.state === '已通过' ? 'success' : a.state === '已驳回' ? 'danger' : 'accent'">{{ a.state }}</span>
+          <!-- 我的申请 -->
+          <GlassCard v-if="tab === 'apps'" class="glass-panel list-card" :hoverable="false">
+            <div class="list-head">
+              <h2 class="card-title">我的申请</h2>
+              <div class="filter-group" role="group" aria-label="审批状态筛选">
+                <button
+                  v-for="f in appFilters"
+                  :key="f.key"
+                  class="filter-btn"
+                  :class="{ active: appFilter === f.key }"
+                  @click="appFilter = f.key"
+                >{{ f.label }}</button>
+              </div>
+            </div>
+            <div class="row-list">
+              <div
+                v-for="(a, i) in filteredApps"
+                :key="a.id"
+                class="row-item"
+                :class="{ even: i % 2 === 1 }"
+              >
+                <span class="badge accent row-type">{{ a.type }}</span>
+                <span class="row-main">
+                  <span class="row-title num">{{ a.start }} → {{ a.end }} · {{ a.days }} 天</span>
+                  <span class="row-sub text-tertiary">备注：{{ a.reason }}<template v-if="a.comment"> · 审批：{{ a.comment }}</template></span>
+                </span>
+                <span class="state-tag" :class="appStateClass(a.state)">{{ a.state }}</span>
+              </div>
+              <p v-if="!filteredApps.length" class="empty-tip text-tertiary">暂无相关申请记录</p>
+            </div>
+          </GlassCard>
+
+          <!-- 我的任务 -->
+          <GlassCard v-else-if="tab === 'tasks'" class="glass-panel list-card" :hoverable="false">
+            <div class="list-head">
+              <h2 class="card-title">我的任务</h2>
+              <span class="list-count text-tertiary num">{{ doneTasks }} / {{ myTasks.length }} 已完成</span>
+            </div>
+            <div class="row-list">
+              <div
+                v-for="(t, i) in myTasks"
+                :key="t.id"
+                class="row-item"
+                :class="{ even: i % 2 === 1 }"
+              >
+                <span class="row-main">
+                  <span class="row-title">{{ t.title }}</span>
+                  <span class="row-sub text-tertiary">发布 {{ t.publisher }} · 进度 {{ t.progress }}%</span>
+                </span>
+                <span class="row-due num text-tertiary">{{ t.due }} 截止</span>
+                <span class="state-tag" :class="taskStateClass(taskState(t))">{{ taskState(t) }}</span>
+              </div>
+              <p v-if="!myTasks.length" class="empty-tip text-tertiary">暂无任务</p>
+            </div>
+          </GlassCard>
+
+          <!-- 修改密码 -->
+          <GlassCard v-else class="glass-panel pwd-card" :hoverable="false">
+            <div class="card-head">
+              <h2 class="card-title">修改密码</h2>
+              <AppIcon name="logout" :size="16" />
+            </div>
+            <label class="f-field">
+              <span class="f-label text-secondary">当前密码</span>
+              <input v-model="pwd.old" type="password" class="glass-input" autocomplete="current-password" />
+            </label>
+            <label class="f-field">
+              <span class="f-label text-secondary">新密码（≥ 8 位）</span>
+              <input v-model="pwd.new" type="password" class="glass-input" autocomplete="new-password" />
+            </label>
+            <label class="f-field">
+              <span class="f-label text-secondary">确认新密码</span>
+              <input v-model="pwd.confirm" type="password" class="glass-input" autocomplete="new-password" />
+            </label>
+            <GlassButton variant="primary" class="pwd-btn" @click="changePwd">更新密码</GlassButton>
+            <p class="text-tertiary pwd-tip">改密后所有在线会话将即时吊销（PRD §8.1）</p>
+          </GlassCard>
+        </div>
+
+        <!-- 常驻：近期考勤概览（不随页签切换） -->
+        <GlassCard class="glass-panel overview-card" :hoverable="false" :delay="120">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">近期考勤概览</h2>
+              <p class="card-sub text-tertiary">2026 年 11 月 · 个人考勤数据</p>
+            </div>
+            <span class="badge accent">本月</span>
           </div>
-        </GlassCard>
 
-        <GlassCard v-if="tab === 'tasks'" class="list-card" :hoverable="false">
-          <div v-for="t in myTasks" :key="t.id" class="row-item">
-            <span class="row-main">{{ t.title }}</span>
-            <span class="num text-tertiary">{{ t.due }}</span>
-            <span class="badge" :class="t.status === '已完成' ? 'success' : t.status === '已逾期' ? 'danger' : 'accent'">{{ t.progress }}%</span>
+          <div class="metric-row">
+            <div class="metric-card blue">
+              <span class="metric-label">本月签到率</span>
+              <div><span class="metric-value num">{{ monthRate }}</span><span class="metric-unit">%</span></div>
+              <span class="metric-hint text-tertiary">较上月 +2.3%</span>
+            </div>
+            <div class="metric-card amber">
+              <span class="metric-label">本月迟到次数</span>
+              <div><span class="metric-value num">{{ lateCount }}</span><span class="metric-unit">次</span></div>
+              <span class="metric-hint text-tertiary">异常打卡已记录</span>
+            </div>
+            <div class="metric-card red">
+              <span class="metric-label">本月缺卡次数</span>
+              <div><span class="metric-value num">{{ missCount }}</span><span class="metric-unit">次</span></div>
+              <span class="metric-hint text-tertiary">可在申请页补卡</span>
+            </div>
           </div>
-        </GlassCard>
 
-        <GlassCard v-if="tab === 'pwd'" class="pwd-card" :hoverable="false">
-          <label class="f-field">
-            <span class="f-label text-secondary">当前密码</span>
-            <input v-model="pwd.old" type="password" class="glass-input" autocomplete="current-password" />
-          </label>
-          <label class="f-field">
-            <span class="f-label text-secondary">新密码（≥ 8 位）</span>
-            <input v-model="pwd.new" type="password" class="glass-input" autocomplete="new-password" />
-          </label>
-          <label class="f-field">
-            <span class="f-label text-secondary">确认新密码</span>
-            <input v-model="pwd.confirm" type="password" class="glass-input" autocomplete="new-password" />
-          </label>
-          <GlassButton variant="primary" class="pwd-btn" @click="changePwd">更新密码</GlassButton>
-          <p class="text-tertiary pwd-tip">改密后所有在线会话将即时吊销（PRD §8.1）</p>
+          <div class="chart-block">
+            <div class="chart-head text-tertiary">
+              <span>近 7 天个人签到率</span>
+              <span class="num chart-latest">{{ weekRates[weekRates.length - 1] }}%</span>
+            </div>
+            <svg class="mini-chart" viewBox="0 0 600 150" preserveAspectRatio="none" role="img" aria-label="近七天个人签到率折线图">
+              <defs>
+                <linearGradient id="me-week-fill" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="#3688FF" stop-opacity="0.32" />
+                  <stop offset="100%" stop-color="#3688FF" stop-opacity="0" />
+                </linearGradient>
+              </defs>
+              <line v-for="g in 3" :key="g" x1="0" :y1="(g * CHART_H) / 4" :x2="CHART_W" :y2="(g * CHART_H) / 4"
+                stroke="rgba(255,255,255,0.08)" stroke-dasharray="4 6" />
+              <polygon :points="weekArea" fill="url(#me-week-fill)" />
+              <polyline :points="weekLine" fill="none" stroke="#3688FF" stroke-width="2.5"
+                stroke-linejoin="round" stroke-linecap="round" />
+              <circle v-for="p in weekPoints" :key="p.label" :cx="p.x" :cy="p.y" r="3.4" fill="#0D1B3D" stroke="#3688FF" stroke-width="2" />
+            </svg>
+            <div class="chart-x text-tertiary num">
+              <span v-for="l in weekLabels" :key="l">{{ l }}</span>
+            </div>
+          </div>
+
+          <button type="button" class="ov-link" @click="goAttendance">
+            <AppIcon name="arrow" :size="14" /> 点击前往考勤签到页，查看打卡与补卡明细
+          </button>
         </GlassCard>
       </div>
     </div>
@@ -111,41 +296,152 @@ function onFx() {
 
 <style scoped>
 @import './page.css';
-.me-grid {
-  display: grid;
-  grid-template-columns: 300px 1fr;
-  gap: var(--card-gap);
-  align-items: start;
-}
-@media (max-width: 1100px) { .me-grid { grid-template-columns: 1fr; } }
 
+.me-page {
+  --me-radius: 12px;
+  --me-pass: #27C275;
+  --me-reject: #F56C6C;
+  --me-hi: #3688FF;
+  /* 占满 app-main 的可视高度：100vh - 顶栏/内边距；左栏两卡均分此高度 */
+  height: calc(100vh - 88px);
+  min-height: 800px;
+}
+
+/* 页面标题：蓝白渐变 + 轻微发光（与统计分析、组织架构一致） */
+.page-title {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 800;
+  line-height: 1.25;
+  letter-spacing: 0.6px;
+  background: linear-gradient(100deg, #FFFFFF 0%, #C9DFFF 48%, #7FB0FF 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 2px 10px rgba(91, 140, 255, 0.35));
+}
+.page-sub {
+  margin: 7px 0 0;
+  font-size: 12px;
+  letter-spacing: 0.3px;
+  color: rgba(242, 245, 250, 0.36);
+}
+
+/* 统一卡片配方：深色蓝调 + 毛玻璃 + 柔和阴影 + hover 提亮（对齐考勤页） */
+.me-grid .glass-panel {
+  padding: 20px !important;
+  border-radius: var(--me-radius);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  background: linear-gradient(155deg, rgba(22, 61, 138, 0.52), rgba(25, 50, 110, 0.55));
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 10px 30px rgba(4, 10, 26, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  transition: background var(--dur-micro) var(--ease-standard),
+    border-color var(--dur-micro) var(--ease-standard),
+    box-shadow var(--dur-micro) var(--ease-standard);
+}
+.me-grid .glass-panel:hover {
+  background: linear-gradient(155deg, rgba(32, 61, 128, 0.72), rgba(28, 55, 120, 0.68));
+  border-color: rgba(255, 255, 255, 0.16);
+  box-shadow: 0 14px 38px rgba(4, 10, 26, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+/* 卡片通用标题：蓝白渐变 + 轻微发光 */
+.card-title {
+  margin: 0;
+  font-size: var(--fs-16);
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  background: linear-gradient(100deg, #FFFFFF 0%, #D6E6FF 55%, #8FBCFF 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 1px 8px rgba(91, 140, 255, 0.32));
+}
+.card-sub { margin: 4px 0 0; font-size: var(--fs-12); }
+.card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  color: var(--accent-to);
+}
+
+/* ── 整体栅格：左 320px + 右自适应，等高占满可视区 ── */
+.me-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 320px minmax(0, 1fr);
+  gap: var(--card-gap);
+  align-items: stretch;
+}
+/* 左栏：两卡均分可视高度，本栏不出现纵向滚动 */
+.me-left {
+  display: grid;
+  grid-template-rows: 1fr 1fr;
+  gap: var(--card-gap);
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+/* 右栏：内容超出时独立纵向滚动 */
+.me-right {
+  display: flex;
+  flex-direction: column;
+  gap: var(--card-gap);
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 4px;
+}
+
+/* ── 左列卡片1：基础信息 ── */
 .profile-card {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  padding: 30px 22px !important;
+  min-height: 0;
+  overflow: hidden;
 }
+.profile-head { align-self: stretch; }
 .profile-avatar {
-  width: 76px;
-  height: 76px;
+  width: 66px;
+  height: 66px;
+  flex: none;
   border-radius: 50%;
   display: grid;
   place-items: center;
-  font-size: 30px;
+  font-size: 26px;
   font-weight: 700;
   color: #fff;
   background: linear-gradient(135deg, #5B8CFF, #38BDF8);
   box-shadow: 0 8px 30px rgba(91, 140, 255, 0.4);
 }
-.profile-name { margin: 6px 0 0; font-size: var(--fs-20); font-weight: 600; }
+.profile-name {
+  margin: 2px 0 0;
+  font-size: var(--fs-20);
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  background: linear-gradient(100deg, #FFFFFF 0%, #D6E6FF 55%, #8FBCFF 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 1px 10px rgba(91, 140, 255, 0.38));
+}
 .profile-role { margin: 0; font-size: var(--fs-13); }
 .profile-stats {
   display: flex;
   justify-content: space-around;
   width: 100%;
-  margin: 18px 0 8px;
-  padding: 14px 0;
+  flex: none;
+  margin: 12px 0 4px;
+  padding: 12px 0;
   border-top: 1px solid rgba(255, 255, 255, 0.07);
   border-bottom: 1px solid rgba(255, 255, 255, 0.07);
 }
@@ -158,23 +454,200 @@ function onFx() {
   justify-content: space-between;
   gap: 10px;
   width: 100%;
+  margin-top: auto;
+  padding-top: 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
   font-size: var(--fs-12);
 }
-.me-right { display: flex; flex-direction: column; gap: var(--card-gap); }
-.list-card { padding: var(--sp-2) var(--sp-3) !important; }
-.row-item {
+
+/* ── 左列卡片2：个人资料（撑满卡片高度，纵向分布） ── */
+.meta-card { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.meta-list {
+  flex: 1;
   display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 11px 4px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.045);
+  flex-direction: column;
+  justify-content: space-evenly;
+  margin-top: 8px;
+}
+.meta-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  transition: background var(--dur-micro) var(--ease-standard),
+    border-color var(--dur-micro) var(--ease-standard);
   font-size: var(--fs-13);
 }
-.row-item:last-child { border-bottom: none; }
-.row-main { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pwd-card { display: flex; flex-direction: column; gap: 14px; max-width: 460px; }
+.meta-item:hover { background: rgba(255, 255, 255, 0.05); border-color: rgba(255, 255, 255, 0.08); }
+.meta-label { flex: none; font-size: var(--fs-12); }
+.meta-value { color: var(--text-primary); font-size: var(--fs-14); font-weight: 600; }
+
+/* ── 右列上半：页签区 ── */
+.tab-zone { display: flex; flex-direction: column; gap: var(--card-gap); flex: none; }
+.list-card { min-height: 264px; }
+.list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding-bottom: var(--sp-3);
+  margin-bottom: var(--sp-2);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+.list-count { font-size: var(--fs-12); white-space: nowrap; }
+
+/* 筛选按钮组（与统计分析页一致） */
+.filter-group {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid var(--glass-border);
+  background: rgba(255, 255, 255, 0.04);
+}
+.filter-btn {
+  padding: 5px 12px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--fs-12);
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all var(--dur-micro) var(--ease-standard);
+}
+.filter-btn:hover { background: rgba(255, 255, 255, 0.07); color: var(--text-primary); }
+.filter-btn.active {
+  background: rgba(22, 61, 138, 0.65);
+  color: var(--text-primary);
+  box-shadow: inset 0 0 0 1px rgba(91, 140, 255, 0.45);
+}
+
+/* 列表行：隔行浅底色 + hover 高亮 */
+.row-list { display: flex; flex-direction: column; gap: 2px; }
+.row-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: var(--fs-13);
+  transition: background var(--dur-micro) var(--ease-standard);
+}
+.row-item.even { background: rgba(255, 255, 255, 0.028); }
+.row-item:hover { background: rgba(91, 140, 255, 0.10); }
+.row-type { justify-self: start; }
+.row-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.row-title { font-weight: 600; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-sub { font-size: var(--fs-12); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-due { font-size: var(--fs-12); white-space: nowrap; }
+
+/* 状态标签：统一配色 */
+.state-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px 10px;
+  border-radius: var(--radius-tag);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.state-tag.pass { color: var(--me-pass); background: rgba(39, 194, 117, 0.14); }
+.state-tag.reject { color: var(--me-reject); background: rgba(245, 108, 108, 0.14); }
+.state-tag.doing { color: #8DBBFF; background: rgba(91, 140, 255, 0.16); }
+.state-tag.idle { color: var(--text-tertiary); background: rgba(255, 255, 255, 0.06); }
+.empty-tip { margin: 0; padding: 28px 0; text-align: center; font-size: var(--fs-13); }
+
+/* ── 修改密码 ── */
+.pwd-card { display: flex; flex-direction: column; gap: 14px; }
 .f-field { display: flex; flex-direction: column; gap: 6px; }
 .f-label { font-size: var(--fs-13); }
 .pwd-btn { align-self: flex-end; }
 .pwd-tip { margin: 0; font-size: var(--fs-12); }
+
+/* ── 右列下半：常驻考勤概览（不随页签切换，随右栏一起滚动） ── */
+.overview-card { flex: none; display: flex; flex-direction: column; }
+.metric-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+.metric-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px;
+  border-radius: 10px;
+  border: 1px solid var(--glass-border);
+  background: linear-gradient(150deg, rgba(22, 61, 138, 0.28), rgba(255, 255, 255, 0.035));
+  transition: background var(--dur-micro) var(--ease-standard),
+    border-color var(--dur-micro) var(--ease-standard);
+}
+.metric-card:hover { background: rgba(22, 61, 138, 0.38); border-color: rgba(255, 255, 255, 0.18); }
+.metric-label { font-size: var(--fs-12); color: var(--text-tertiary); }
+.metric-value { font-size: var(--fs-32); font-weight: 700; line-height: 1.2; color: var(--text-primary); }
+.metric-unit { margin-left: 5px; font-size: var(--fs-13); color: var(--text-secondary); }
+.metric-hint { font-size: var(--fs-12); }
+.metric-card.blue .metric-value { color: #6FA8FF; }
+.metric-card.amber .metric-value { color: #F5A623; }
+.metric-card.red .metric-value { color: var(--me-reject); }
+
+.chart-block {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  margin-top: 14px;
+  padding: 14px;
+  border-radius: 10px;
+  border: 1px solid var(--glass-border);
+  background: rgba(255, 255, 255, 0.035);
+}
+.chart-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  font-size: var(--fs-12);
+}
+.chart-latest { font-size: var(--fs-14); font-weight: 700; color: var(--me-hi); }
+.mini-chart { display: block; width: 100%; height: 120px; margin-top: 8px; }
+.chart-x { display: flex; justify-content: space-between; font-size: var(--fs-12); margin-top: 2px; }
+.ov-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  margin-top: 12px;
+  padding: 8px 12px;
+  border: 1px solid rgba(var(--accent-rgb), 0.28);
+  border-radius: 9px;
+  background: rgba(var(--accent-rgb), 0.10);
+  color: var(--accent-to);
+  font-family: inherit;
+  font-size: var(--fs-12);
+  cursor: pointer;
+  transition: all var(--dur-micro) var(--ease-standard);
+}
+.ov-link:hover { background: rgba(var(--accent-rgb), 0.20); border-color: rgba(var(--accent-rgb), 0.5); color: #FFFFFF; }
+
+/* 窄屏：取消可视高度约束，两栏改为自然流，避免内容裁切 */
+@media (max-width: 1100px) {
+  .me-page { height: auto; min-height: 0; }
+  .me-grid { grid-template-columns: 1fr; }
+  .me-left { grid-template-rows: auto auto; overflow: visible; }
+  .profile-card, .meta-card { min-height: 340px; }
+  .me-right { overflow: visible; padding-right: 0; }
+}
+@media (max-width: 640px) {
+  .metric-row { grid-template-columns: 1fr; }
+  .list-head { flex-direction: column; align-items: flex-start; }
+  .row-item { grid-template-columns: 1fr auto; }
+  .row-due { grid-column: 1 / -1; }
+}
 </style>

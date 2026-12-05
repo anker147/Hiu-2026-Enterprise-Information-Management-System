@@ -9,13 +9,14 @@ import { useToastStore } from '../stores/toast';
 import { useAppStore } from '../stores/app';
 import { files as seedFiles, fileLinks } from '../mock/data';
 import { useLibraryStore, canCreateLibraryFolder } from '../stores/library';
+import { can } from '../lib/permissions';
 import RelevanceGraph from '../components/RelevanceGraph.vue';
 import RelevanceInsight from '../components/RelevanceInsight.vue';
 
 /** 资料库（PRD §4.11 / §8.5）：分类 + 相关性图谱 + 拖拽上传（mock，鉴权端点待接） */
 const toast = useToastStore();
 const store = useAppStore();
-const canManage = computed(() => ['admin', 'hr'].includes(store.user?.role)); // files.manage 基线
+const canManage = computed(() => can(store.user?.role, 'files.manage')); // admin / gm / hr
 const library = useLibraryStore();
 const { folders } = storeToRefs(library);
 const canCreate = computed(() => canCreateLibraryFolder(store.user?.role));
@@ -161,18 +162,6 @@ function remove(f) {
     </GlassCard>
   </div>
 </template>
-
-<script>
-// 简化 mock：读取 pinia store 的角色（真实权限在服务端，PRD §3.2）
-import { useAppStore } from '../stores/app';
-export default {
-  methods: {
-    useAppStoreRole() {
-      return useAppStore().user?.role || 'admin';
-    },
-  },
-};
-</script>
 
 <style scoped>
 @import './page.css';

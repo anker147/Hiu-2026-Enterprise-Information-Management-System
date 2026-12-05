@@ -91,6 +91,7 @@ body {
 .badge.warning { background: rgba(251, 191, 36, 0.15); color: var(--warning); }
 .badge.danger  { background: rgba(248, 113, 113, 0.15); color: var(--danger); }
 .badge.accent  { background: rgba(var(--accent-rgb), 0.15); color: var(--accent-to); }
+.badge.neutral { background: rgba(255, 255, 255, 0.07); color: var(--text-secondary); }
 
 /* 降级：不支持 backdrop-filter 时玻璃退化为纯色半透明（PRD §6.7） */
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {

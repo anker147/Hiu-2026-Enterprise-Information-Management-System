@@ -1,44 +1,160 @@
 <script setup>
-import { ref } from 'vue';
+import { ref, computed } from 'vue';
+import { useRoute } from 'vue-router';
 import GlassCard from '../components/GlassCard.vue';
 import GlassButton from '../components/GlassButton.vue';
 import Segmented from '../components/Segmented.vue';
 import AppIcon from '../components/AppIcon.vue';
+import ApprovalDetail from '../components/ApprovalDetail.vue';
+import DecisionDialog from '../components/DecisionDialog.vue';
+import ConfirmDialog from '../components/ConfirmDialog.vue';
 import { useToastStore } from '../stores/toast';
-import { approvals } from '../mock/data';
+import { useAppStore } from '../stores/app';
+import { useApprovalStore, LEAVE_TYPES, STATUS_BADGE, TYPE_BADGE } from '../stores/approvals';
+import { can, scopeOf } from '../lib/permissions';
+import { daysBetween, toDateInput, prettySize } from '../lib/format';
 
-/** 审批中心（PRD §4.5）：发起 / 待审批 / 我的申请——示例数据；员工不能审批自己（服务端强校验） */
+/**
+ * 审批中心（PRD §4.5 + 课程参考 §3.5–3.7 / §4）：
+ * 发起申请 → 校验 → 待我审批 → 通过 / 驳回（驳回必填意见）→ 我的申请可查看结果 / 撤回 → 审批记录留存。
+ * 单级审批：admin / gm 全部，manager 仅本部门；员工不能审批自己的申请。状态与数据见 stores/approvals.js。
+ */
+const route = useRoute();
 const toast = useToastStore();
-const tab = ref('pending');
-const pending = ref([...approvals.pending]);
-const mine = ref([...approvals.mine]);
+const store = useAppStore();
+const approvals = useApprovalStore();
 
-const TYPE_BADGE = { 年假: 'accent', 事假: 'warning', 病假: 'danger', 串休: 'success', 婚假: 'success' };
+const me = computed(() => store.user);
+const canReview = computed(() => can(me.value?.role, 'approval.review'));
+const scopeText = computed(
+  () => ({ all: '可审批全公司申请', department: `可审批本部门（${me.value?.deptName}）申请` })[scopeOf(me.value?.role, 'approval.review')] || '可发起申请并查看本人进度',
+);
 
-function decide(item, pass) {
-  item.state = pass ? '已通过' : '已驳回';
-  if (!pass && !item.comment) item.comment = '请补充材料后重新提交';
-  pending.value = pending.value.filter((p) => p.id !== item.id);
-  toast.success(pass ? `已通过 ${item.name} 的${item.type}申请` : `已驳回 ${item.name} 的${item.type}申请`);
+const inbox = computed(() => approvals.inbox(me.value));
+const mine = computed(() => approvals.mine(me.value));
+const records = computed(() => approvals.records(me.value));
+const mineFilter = ref('all');
+const mineShown = computed(() => (mineFilter.value === 'all' ? mine.value : mine.value.filter((a) => a.status === mineFilter.value)));
+const minePending = computed(() => mine.value.filter((a) => a.status === '待审批').length);
+
+const tabs = computed(() => [
+  { key: 'new', label: '发起申请' },
+  ...(canReview.value
+    ? [
+        { key: 'pending', label: '待我审批', badge: inbox.value.length },
+        { key: 'records', label: '审批记录', badge: records.value.length },
+      ]
+    : []),
+  { key: 'mine', label: '我的申请', badge: mine.value.length },
+]);
+const validTab = (key) => tabs.value.some((t) => t.key === key);
+// 默认页签：有审批权进「待我审批」，否则进「我的申请」；支持 ?tab= 直达（通知中心跳转用）
+const tab = ref(validTab(route.query.tab) ? route.query.tab : canReview.value ? 'pending' : 'mine');
+
+/* ── 发起申请表单 ── */
+const blankForm = () => ({ type: '年假', start: toDateInput(), end: toDateInput(), reason: '', attachment: null });
+const form = ref(blankForm());
+const formError = ref('');
+const editingDraft = ref(null); // 正在编辑的草稿
+const days = computed(() => daysBetween(form.value.start, form.value.end));
+const filing = computed(() => !!editingDraft.value);
+
+function onPickFile(e) {
+  const f = e.target.files?.[0];
+  form.value.attachment = f ? { name: f.name, size: f.size } : null;
 }
-
-const form = ref({ type: '年假', start: '', end: '', reason: '' });
-function submit() {
-  if (!form.value.start || !form.value.end || !form.value.reason) {
-    toast.error('请完整填写起止日期与事由');
+function fillForm(a) {
+  form.value = { type: a.type, start: a.start || toDateInput(), end: a.end || toDateInput(), reason: a.reason, attachment: a.attachment || null };
+  formError.value = '';
+}
+function editDraft(a) {
+  editingDraft.value = a;
+  fillForm(a);
+  tab.value = 'new';
+}
+/** 驳回 / 撤回后可基于原单再次发起 */
+function reapply(a) {
+  editingDraft.value = null;
+  fillForm(a);
+  tab.value = 'new';
+}
+function cancelEdit() {
+  editingDraft.value = null;
+  form.value = blankForm();
+  formError.value = '';
+}
+function onSaveDraft() {
+  const r = editingDraft.value
+    ? approvals.updateDraft(editingDraft.value.id, form.value, me.value)
+    : approvals.saveDraft(form.value, me.value);
+  if (!r.ok) {
+    formError.value = r.error;
     return;
   }
-  mine.value.unshift({
-    id: Date.now(),
-    name: '于航',
-    ...form.value,
-    days: 1,
-    state: '审批中',
-    comment: '',
-  });
-  toast.success('申请已提交，等待审批');
-  form.value = { type: '年假', start: '', end: '', reason: '' };
+  toast.info(`草稿已保存（${r.item.code}），可稍后提交`);
+  editingDraft.value = null;
+  form.value = blankForm();
+  formError.value = '';
   tab.value = 'mine';
+  mineFilter.value = '草稿';
+}
+function onSubmit() {
+  const draft = editingDraft.value;
+  let r = draft ? approvals.updateDraft(draft.id, form.value, me.value) : approvals.submit(form.value, me.value);
+  if (r.ok && draft) r = approvals.submitDraft(draft.id, me.value);
+  if (!r.ok) {
+    formError.value = r.error;
+    return;
+  }
+  toast.success(`申请已提交（编号 ${r.item.code}），等待审批`);
+  editingDraft.value = null;
+  form.value = blankForm();
+  formError.value = '';
+  tab.value = 'mine';
+  mineFilter.value = '待审批';
+}
+
+/* ── 我的申请操作 ── */
+const detail = ref(null);
+const decision = ref(null);
+const confirmDlg = ref(null);
+
+function submitRow(a) {
+  const r = approvals.submitDraft(a.id, me.value);
+  if (!r.ok) {
+    editDraft(a);
+    formError.value = r.error;
+    return;
+  }
+  toast.success(`申请已提交（编号 ${r.item.code}），等待审批`);
+  mineFilter.value = '待审批';
+}
+async function withdraw(a) {
+  const ok = await confirmDlg.value.ask({
+    title: '撤回申请',
+    text: `撤回后申请「${a.code}」不再进入审批，需要时可重新发起。确认撤回？`,
+    confirmText: '确认撤回',
+    danger: false,
+  });
+  if (!ok) return;
+  const r = approvals.withdraw(a.id, me.value);
+  toast[r.ok ? 'success' : 'error'](r.ok ? '申请已撤回' : r.error);
+}
+async function discard(a) {
+  const ok = await confirmDlg.value.ask({ title: '删除草稿', text: `确认删除草稿「${a.code}」？`, confirmText: '删除' });
+  if (!ok) return;
+  approvals.discard(a.id, me.value);
+  toast.success('草稿已删除');
+}
+
+/* ── 审批操作 ── */
+async function decide(a, pass) {
+  const r = await decision.value.open(a, pass);
+  if (!r) return;
+  const res = approvals.decide(a.id, me.value, r.pass, r.comment);
+  toast[res.ok ? 'success' : 'error'](
+    res.ok ? `已${r.pass ? '通过' : '驳回'} ${a.applicant} 的${a.type}申请` : res.error,
+  );
 }
 </script>
 
@@ -47,125 +163,285 @@ function submit() {
     <div class="page-head">
       <div>
         <h1 class="page-title">审批中心</h1>
-        <p class="page-sub text-tertiary">单级审批 · 管理员可审批全部 · 示例数据</p>
+        <p class="page-sub text-tertiary">单级审批 · {{ scopeText }} · 示例数据</p>
       </div>
     </div>
 
-    <Segmented
-      :model-value="tab"
-      :tabs="[
-        { key: 'new', label: '发起申请' },
-        { key: 'pending', label: '待我审批', badge: pending.length },
-        { key: 'mine', label: '我的申请', badge: mine.length },
-      ]"
-      @update:model-value="tab = $event"
-    />
+    <Segmented :model-value="tab" :tabs="tabs" @update:model-value="tab = $event" />
 
-    <!-- 发起申请 -->
+    <!-- 发起申请 / 编辑草稿 -->
     <GlassCard v-if="tab === 'new'" class="form-card" :hoverable="false">
-      <div class="form-grid">
-        <label class="f-field">
-          <span class="f-label text-secondary">申请类型</span>
-          <select v-model="form.type" class="glass-input">
-            <option>串休</option><option>年假</option><option>事假</option><option>病假</option><option>婚假</option>
-          </select>
-        </label>
-        <label class="f-field">
-          <span class="f-label text-secondary">开始日期</span>
-          <input v-model="form.start" type="date" class="glass-input" />
-        </label>
-        <label class="f-field">
-          <span class="f-label text-secondary">截止日期</span>
-          <input v-model="form.end" type="date" class="glass-input" />
-        </label>
-        <label class="f-field span-2">
-          <span class="f-label text-secondary">申请事由</span>
-          <input v-model="form.reason" class="glass-input" placeholder="简要说明事由（必填）" />
-        </label>
+      <div class="form-head">
+        <h2 class="card-title">{{ filing ? `编辑草稿 · ${editingDraft.code}` : '请假申请' }}</h2>
+        <button v-if="filing" type="button" class="link-btn" @click="cancelEdit">放弃编辑</button>
       </div>
-      <GlassButton variant="primary" class="submit-btn" @click="submit">提交申请</GlassButton>
+      <form class="form-grid" novalidate @submit.prevent="onSubmit">
+        <div class="f-field">
+          <label class="f-label" for="ap-type">申请类型<i class="req">*</i></label>
+          <select id="ap-type" v-model="form.type" class="glass-input">
+            <option v-for="t in LEAVE_TYPES" :key="t" :value="t">{{ t }}</option>
+          </select>
+        </div>
+        <div class="f-field">
+          <span class="f-label">请假天数</span>
+          <span class="days num">{{ days || '—' }} 天<span class="f-hint days-hint">按自然日计算，含首尾</span></span>
+        </div>
+        <div class="f-field">
+          <label class="f-label" for="ap-start">开始日期<i class="req">*</i></label>
+          <input id="ap-start" v-model="form.start" type="date" class="glass-input" />
+        </div>
+        <div class="f-field">
+          <label class="f-label" for="ap-end">结束日期<i class="req">*</i></label>
+          <input id="ap-end" v-model="form.end" type="date" class="glass-input" />
+        </div>
+        <div class="f-field span-2">
+          <label class="f-label" for="ap-reason">申请事由<i class="req">*</i></label>
+          <textarea id="ap-reason" v-model="form.reason" class="glass-input" rows="3" maxlength="200" placeholder="简要说明请假事由（必填）"></textarea>
+        </div>
+        <div class="f-field span-2">
+          <span class="f-label">附件</span>
+          <div class="attach-row">
+            <label class="glass-btn attach-btn">
+              <AppIcon name="file" :size="14" /> {{ form.attachment ? '重新选择' : '选择文件' }}
+              <input type="file" class="sr-only" @change="onPickFile" />
+            </label>
+            <span v-if="form.attachment" class="attach-name num">
+              {{ form.attachment.name }} · {{ prettySize(form.attachment.size) }}
+              <button type="button" class="attach-x" aria-label="移除附件" @click="form.attachment = null">
+                <AppIcon name="close" :size="12" />
+              </button>
+            </span>
+            <span v-else class="f-hint">选填，如病假证明（演示环境仅记录文件名与大小）</span>
+          </div>
+        </div>
+        <p v-if="formError" class="field-error span-2" role="alert">{{ formError }}</p>
+      </form>
+      <div class="form-actions">
+        <GlassButton variant="glass" @click="onSaveDraft">保存草稿</GlassButton>
+        <GlassButton variant="primary" @click="onSubmit">{{ filing ? '保存并提交' : '提交申请' }}</GlassButton>
+      </div>
     </GlassCard>
 
     <!-- 待我审批 -->
-    <div v-if="tab === 'pending'" class="ap-grid">
-      <GlassCard v-for="(a, i) in pending" :key="a.id" class="ap-card" :delay="i * 35">
-        <div class="ap-top">
-          <span class="avatar-dot">{{ a.name.slice(0, 1) }}</span>
-          <div class="ap-who">
-            <strong>{{ a.name }}</strong>
-            <span class="text-tertiary ap-range num">{{ a.start }} → {{ a.end }} · {{ a.days }} 天</span>
+    <template v-if="tab === 'pending'">
+      <GlassCard v-if="minePending" class="hint-card" :hoverable="false">
+        <AppIcon name="shield" :size="15" />
+        <span>你有 {{ minePending }} 条待审批的本人申请，按规则不能自审，将由上级处理。</span>
+      </GlassCard>
+      <div class="ap-grid">
+        <GlassCard v-for="(a, i) in inbox" :key="a.id" class="ap-card" :delay="i * 35">
+          <div class="ap-top">
+            <span class="avatar-dot">{{ a.applicant.slice(0, 1) }}</span>
+            <div class="ap-who">
+              <strong>{{ a.applicant }} <span class="text-tertiary ap-dept">{{ a.dept }}</span></strong>
+              <span class="text-tertiary ap-range num">{{ a.code }} · {{ a.submittedAt }} 提交</span>
+            </div>
+            <span class="badge" :class="TYPE_BADGE[a.type]">{{ a.type }}</span>
           </div>
-          <span class="badge" :class="TYPE_BADGE[a.type]">{{ a.type }}</span>
-        </div>
-        <p class="ap-reason text-secondary">{{ a.reason }}</p>
-        <div class="ap-ops">
-          <GlassButton variant="glass" class="ap-btn" @click="decide(a, false)">驳回</GlassButton>
-          <GlassButton variant="primary" class="ap-btn" @click="decide(a, true)">通过</GlassButton>
-        </div>
-      </GlassCard>
-      <GlassCard v-if="!pending.length" class="ap-card empty" :hoverable="false">
-        <p class="text-tertiary">全部处理完毕 🎉</p>
-      </GlassCard>
-    </div>
+          <p class="ap-line num text-secondary">{{ a.start }} → {{ a.end }} · 共 {{ a.days }} 天</p>
+          <p class="ap-reason text-secondary">{{ a.reason }}</p>
+          <p v-if="a.attachment" class="ap-file text-tertiary"><AppIcon name="file" :size="12" /> {{ a.attachment.name }}</p>
+          <div class="ap-ops">
+            <button type="button" class="link-btn" @click="detail.open(a)">查看详情</button>
+            <GlassButton variant="danger" class="ap-btn" @click="decide(a, false)">驳回</GlassButton>
+            <GlassButton variant="primary" class="ap-btn" @click="decide(a, true)">通过</GlassButton>
+          </div>
+        </GlassCard>
+        <GlassCard v-if="!inbox.length" class="ap-card empty" :hoverable="false">
+          <AppIcon name="checkin" :size="24" />
+          <p class="text-tertiary">暂无待我审批的申请</p>
+        </GlassCard>
+      </div>
+    </template>
 
     <!-- 我的申请 -->
-    <div v-if="tab === 'mine'" class="ap-grid">
-      <GlassCard v-for="(a, i) in mine" :key="a.id" class="ap-card" :delay="i * 35">
-        <div class="ap-top">
-          <span class="badge" :class="TYPE_BADGE[a.type]">{{ a.type }}</span>
-          <span class="text-tertiary ap-range num">{{ a.start }} → {{ a.end }} · {{ a.days }} 天</span>
-          <span
-            class="badge"
-            :class="a.state === '已通过' ? 'success' : a.state === '已驳回' ? 'danger' : 'accent'"
-            style="margin-left: auto"
-          >{{ a.state }}</span>
-        </div>
-        <p class="ap-reason text-secondary">{{ a.reason }}</p>
-        <p v-if="a.comment" class="ap-comment text-tertiary">
-          <AppIcon name="notice" :size="12" /> 审批意见：{{ a.comment }}
-        </p>
+    <template v-if="tab === 'mine'">
+      <Segmented
+        v-model="mineFilter"
+        :tabs="[
+          { key: 'all', label: '全部', badge: mine.length },
+          { key: '待审批', label: '待审批', badge: minePending || '' },
+          { key: '已通过', label: '已通过' },
+          { key: '已驳回', label: '已驳回' },
+          { key: '草稿', label: '草稿' },
+        ]"
+      />
+      <GlassCard class="table-card" :hoverable="false">
+        <table class="g-table">
+          <thead>
+            <tr>
+              <th>申请编号</th><th>申请类型</th><th>起止日期</th><th>天数</th><th>提交时间</th><th>当前状态</th><th>审批意见</th><th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="a in mineShown" :key="a.id">
+              <td class="num text-secondary">{{ a.code }}</td>
+              <td><span class="badge" :class="TYPE_BADGE[a.type]">{{ a.type }}</span></td>
+              <td class="num text-secondary">{{ a.start || '—' }} → {{ a.end || '—' }}</td>
+              <td class="num">{{ a.days || '—' }}</td>
+              <td class="num text-secondary">{{ a.submittedAt || '草稿未提交' }}</td>
+              <td><span class="badge" :class="STATUS_BADGE[a.status]">{{ a.status }}</span></td>
+              <td class="ap-comment-cell text-tertiary">{{ a.comment || '—' }}</td>
+              <td class="td-ops">
+                <button class="op-btn" aria-label="查看详情" title="查看详情" @click="detail.open(a)"><AppIcon name="eye" :size="13" /></button>
+                <template v-if="a.status === '草稿'">
+                  <button class="op-btn" aria-label="编辑草稿" title="编辑草稿" @click="editDraft(a)"><AppIcon name="edit" :size="13" /></button>
+                  <button class="op-btn" aria-label="提交申请" title="提交申请" @click="submitRow(a)"><AppIcon name="arrow" :size="13" /></button>
+                  <button class="op-btn danger" aria-label="删除草稿" title="删除草稿" @click="discard(a)"><AppIcon name="trash" :size="13" /></button>
+                </template>
+                <button v-else-if="a.status === '待审批'" class="op-btn danger" aria-label="撤回申请" title="撤回申请" @click="withdraw(a)">
+                  <AppIcon name="close" :size="13" />
+                </button>
+                <button v-else-if="a.status !== '已通过'" class="op-btn" aria-label="再次申请" title="基于本单再次申请" @click="reapply(a)">
+                  <AppIcon name="plus" :size="13" />
+                </button>
+              </td>
+            </tr>
+            <tr v-if="!mineShown.length">
+              <td colspan="8" class="text-tertiary empty-row">
+                {{ mine.length ? '该状态下暂无申请' : '还没有申请，去「发起申请」提交第一条吧' }}
+              </td>
+            </tr>
+          </tbody>
+        </table>
       </GlassCard>
-    </div>
+    </template>
+
+    <!-- 审批记录 -->
+    <template v-if="tab === 'records'">
+      <GlassCard class="table-card" :hoverable="false">
+        <table class="g-table">
+          <thead>
+            <tr>
+              <th>申请编号</th><th>申请人</th><th>申请类型</th><th>起止日期</th><th>天数</th><th>提交时间</th><th>审批人</th><th>结果</th><th>审批意见</th><th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="a in records" :key="a.id">
+              <td class="num text-secondary">{{ a.code }}</td>
+              <td class="td-strong">{{ a.applicant }} <span class="text-tertiary">{{ a.dept }}</span></td>
+              <td><span class="badge" :class="TYPE_BADGE[a.type]">{{ a.type }}</span></td>
+              <td class="num text-secondary">{{ a.start }} → {{ a.end }}</td>
+              <td class="num">{{ a.days }}</td>
+              <td class="num text-secondary">{{ a.submittedAt }}</td>
+              <td class="text-secondary">{{ a.approver || '本人撤回' }}</td>
+              <td><span class="badge" :class="STATUS_BADGE[a.status]">{{ a.status }}</span></td>
+              <td class="ap-comment-cell text-tertiary">{{ a.comment || '—' }}</td>
+              <td class="td-ops">
+                <button class="op-btn" aria-label="查看详情" title="查看详情" @click="detail.open(a)"><AppIcon name="eye" :size="13" /></button>
+              </td>
+            </tr>
+            <tr v-if="!records.length">
+              <td colspan="10" class="text-tertiary empty-row">暂无已办结的审批记录</td>
+            </tr>
+          </tbody>
+        </table>
+      </GlassCard>
+    </template>
+
+    <ApprovalDetail ref="detail" />
+    <DecisionDialog ref="decision" />
+    <ConfirmDialog ref="confirmDlg" />
   </div>
 </template>
 
 <style scoped>
 @import './page.css';
-.form-card { max-width: 760px; }
-.form-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 14px;
+.form-card { max-width: 860px; }
+.form-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
+.card-title { margin: 0; font-size: var(--fs-16); font-weight: 600; }
+.days {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-height: 40px;
+  padding: 8px 14px;
+  border-radius: var(--radius-input);
+  border: 1px solid rgba(var(--accent-rgb), 0.24);
+  background: rgba(var(--accent-rgb), 0.08);
+  color: var(--accent-to);
+  font-size: var(--fs-16);
+  font-weight: 600;
 }
-.f-field { display: flex; flex-direction: column; gap: 6px; }
-.f-field.span-2 { grid-column: span 2; }
-.f-label { font-size: var(--fs-13); }
-.submit-btn { margin-top: 16px; }
+.days-hint { font-family: var(--font-sans); font-weight: 400; }
+.attach-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; min-height: 40px; }
+.attach-btn { cursor: pointer; }
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.attach-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--glass-border);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--accent-to);
+  font-size: var(--fs-13);
+}
+.attach-x {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 5px;
+  background: none;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+.attach-x:hover { color: var(--danger); }
+.form-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
+.link-btn {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent-to);
+  font-size: var(--fs-13);
+  font-family: inherit;
+  cursor: pointer;
+}
+.link-btn:hover { text-decoration: underline; }
+.hint-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 18px !important;
+  border-radius: 14px;
+  color: var(--text-secondary);
+  font-size: var(--fs-13);
+}
+.hint-card :deep(svg) { color: var(--accent-to); flex: none; }
 .ap-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
   gap: var(--card-gap);
 }
-.ap-card.empty { text-align: center; padding: 40px 0 !important; }
+.ap-card.empty { grid-column: 1 / -1; display: grid; justify-items: center; gap: 10px; text-align: center; padding: 40px 0 !important; color: var(--accent-to); }
+.ap-card.empty p { margin: 0; }
 .ap-top { display: flex; align-items: center; gap: 10px; }
-.ap-who { display: flex; flex-direction: column; }
+.ap-who { display: flex; flex-direction: column; min-width: 0; }
+.ap-dept { font-weight: 400; }
 .ap-range { font-size: var(--fs-12); }
-.ap-reason { margin: 12px 0 0; font-size: var(--fs-13); }
-.ap-comment {
-  margin: 8px 0 0;
-  padding: 7px 10px;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.045);
-  font-size: var(--fs-12);
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
+.ap-line { margin: 12px 0 0; font-size: var(--fs-13); }
+.ap-reason { margin: 6px 0 0; font-size: var(--fs-13); }
+.ap-file { display: inline-flex; align-items: center; gap: 6px; margin: 8px 0 0; font-size: var(--fs-12); }
 .ap-ops {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
   gap: 8px;
   margin-top: 14px;
 }
+.ap-ops .link-btn { margin-right: auto; }
 .ap-btn { min-width: 0; padding: 7px 16px; font-size: var(--fs-13); }
+.ap-comment-cell { max-width: 180px; font-size: var(--fs-12); }
+.td-ops .op-btn.danger:hover { color: var(--danger); border-color: rgba(248, 113, 113, 0.4); background: rgba(248, 113, 113, 0.1); }
+.empty-row { text-align: center; padding: 32px 0 !important; }
 </style>

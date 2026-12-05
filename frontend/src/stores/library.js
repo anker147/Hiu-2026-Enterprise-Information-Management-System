@@ -63,5 +63,14 @@ export const useLibraryStore = defineStore('library', {
         return { folder, persisted: false };
       }
     },
+    /** 恢复示例数据：移除全部自建文件夹（系统管理页调用） */
+    reset() {
+      this.customFolders = [];
+      try {
+        localStorage.removeItem(STORAGE_KEY);
+      } catch {
+        // ignore
+      }
+    },
   },
 });

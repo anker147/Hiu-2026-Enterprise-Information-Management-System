@@ -8,7 +8,11 @@ import AppIcon from '../components/AppIcon.vue';
 import MicroSwitch from '../components/MicroSwitch.vue';
 import { useAppStore } from '../stores/app';
 import { useToastStore } from '../stores/toast';
-import { approvals, tasks, employees } from '../mock/data';
+import { useOrgStore } from '../stores/org';
+import { useApprovalStore } from '../stores/approvals';
+import { useTaskStore } from '../stores/tasks';
+import { toShortDate, maskPhone } from '../lib/format';
+import { hashSecret } from '../lib/hash';
 
 /** 个人中心（PRD §4.9）：个人信息卡 + 基础资料 + 页签区 + 常驻考勤概览 */
 const router = useRouter();
@@ -16,9 +20,13 @@ const store = useAppStore();
 const toast = useToastStore();
 const tab = ref('apps');
 
-const myApps = approvals.mine;
-const myTasks = tasks.filter((t) => t.assignee === '于航');
-const doneTasks = computed(() => myTasks.filter((t) => t.progress === 100).length);
+// 数据源：共享 store（审批 / 任务 / 组织），与审批中心、任务中心、人员管理保持同一份数据
+const org = useOrgStore();
+const approvalStore = useApprovalStore();
+const taskStore = useTaskStore();
+const myApps = computed(() => approvalStore.mine(store.user));
+const myTasks = computed(() => taskStore.mine(store.user?.name));
+const doneTasks = computed(() => myTasks.value.filter((t) => t.progress === 100).length);
 
 // ── 我的申请：全部 / 已通过 / 已驳回 ──
 const appFilters = [
@@ -29,9 +37,9 @@ const appFilters = [
 const appFilter = ref('all');
 const filteredApps = computed(() =>
   appFilter.value === 'all'
-    ? myApps
-    : myApps.filter((a) =>
-        appFilter.value === 'passed' ? a.state === '已通过' : a.state === '已驳回',
+    ? myApps.value
+    : myApps.value.filter((a) =>
+        appFilter.value === 'passed' ? a.status === '已通过' : a.status === '已驳回',
       ),
 );
 
@@ -45,14 +53,14 @@ function taskStateClass(s) {
   return s === '已完成' ? 'pass' : s === '待开始' ? 'idle' : 'doing';
 }
 function appStateClass(s) {
-  return s === '已通过' ? 'pass' : s === '已驳回' ? 'reject' : 'doing';
+  return s === '已通过' ? 'pass' : s === '已驳回' ? 'reject' : s === '待审批' ? 'doing' : 'idle';
 }
 
 // ── 基础资料（示例数据；接 API 后从 /api/v1/users/me 获取）──
-const meEmployee = computed(() => employees.find((e) => e.name === store.user?.name) || employees[0]);
+const meEmployee = computed(() => org.employees.find((e) => e.id === store.user?.id) || org.employees[0]);
 const profileMeta = computed(() => [
-  { label: '手机号', value: '138 **** 6621' },
-  { label: '邮箱', value: 'yu.hang@hiu-eims.cn' },
+  { label: '手机号', value: maskPhone(meEmployee.value?.phone) },
+  { label: '邮箱', value: meEmployee.value?.email || '—' },
   { label: '入职日期', value: meEmployee.value?.hired || '—' },
 ]);
 
@@ -79,13 +87,17 @@ function goAttendance() {
   router.push('/attendance');
 }
 
-// ── 修改密码（保留原校验逻辑）──
+// ── 修改密码（保留原校验逻辑；mock 阶段校验旧口令并保存新口令摘要） ──
 const pwd = ref({ old: '', new: '', confirm: '' });
-function changePwd() {
+async function changePwd() {
   const { old: o, new: n, confirm: c } = pwd.value;
   if (!o || !n || !c) { toast.error('请填写完整'); return; }
   if (n.length < 8) { toast.error('新密码至少 8 位'); return; }
   if (n !== c) { toast.error('两次输入的新密码不一致'); return; }
+  if (!(await store.verifyPassword(o))) { toast.error('当前密码不正确'); return; }
+  const hash = await hashSecret(n);
+  if (!hash) { toast.error('当前环境不支持修改密码（需 HTTPS 或 localhost）'); return; }
+  org.setPassword(store.user.id, hash, store.user);
   pwd.value = { old: '', new: '', confirm: '' };
   toast.success('密码已更新，全部在线会话已吊销（mock）——待接 POST /api/v1/auth/password');
 }
@@ -167,6 +179,9 @@ function onFx() {
                   @click="appFilter = f.key"
                 >{{ f.label }}</button>
               </div>
+              <GlassButton variant="primary" class="list-go" @click="router.push('/approvals?tab=new')">
+                <AppIcon name="plus" :size="13" /> 发起申请
+              </GlassButton>
             </div>
             <div class="row-list">
               <div
@@ -177,10 +192,10 @@ function onFx() {
               >
                 <span class="badge accent row-type">{{ a.type }}</span>
                 <span class="row-main">
-                  <span class="row-title num">{{ a.start }} → {{ a.end }} · {{ a.days }} 天</span>
+                  <span class="row-title num">{{ toShortDate(a.start) }} → {{ toShortDate(a.end) }} · {{ a.days }} 天</span>
                   <span class="row-sub text-tertiary">备注：{{ a.reason }}<template v-if="a.comment"> · 审批：{{ a.comment }}</template></span>
                 </span>
-                <span class="state-tag" :class="appStateClass(a.state)">{{ a.state }}</span>
+                <span class="state-tag" :class="appStateClass(a.status)">{{ a.status }}</span>
               </div>
               <p v-if="!filteredApps.length" class="empty-tip text-tertiary">暂无相关申请记录</p>
             </div>
@@ -497,6 +512,7 @@ function onFx() {
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 .list-count { font-size: var(--fs-12); white-space: nowrap; }
+.list-go { min-width: 0; padding: 6px 12px; font-size: var(--fs-12); flex: none; }
 
 /* 筛选按钮组（与统计分析页一致） */
 .filter-group {

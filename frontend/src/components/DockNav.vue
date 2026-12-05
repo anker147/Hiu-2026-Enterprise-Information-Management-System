@@ -1,8 +1,9 @@
 <script setup>
-import { ref, watch, nextTick, onMounted, onUnmounted } from 'vue';
+import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { NAV_ITEMS } from '../router';
 import { useAppStore } from '../stores/app';
+import { can } from '../lib/permissions';
 import AppIcon from './AppIcon.vue';
 
 /**
@@ -16,8 +17,14 @@ const items = NAV_ITEMS;
 const listEl = ref(null);
 const indicator = ref({ top: 6, height: 40, opacity: 0 });
 
+// 入口按权限点裁剪（展示裁剪；服务端强校验，PRD §3.2）：如人员页对 dev / teacher 隐藏、系统管理仅 admin
+const visibleItems = computed(() => items.filter((n) => !n.perm || can(store.user?.role, n.perm)));
+
+// 指示条按可见项的实际下标定位，隐藏入口后不错位
+watch(visibleItems, () => nextTick(moveIndicator));
+
 function moveIndicator() {
-  const idx = items.findIndex((n) => n.path === route.path);
+  const idx = visibleItems.value.findIndex((n) => n.path === route.path);
   if (idx < 0 || !listEl.value) {
     indicator.value = { ...indicator.value, opacity: 0 };
     return;
@@ -33,9 +40,6 @@ onMounted(() => {
   window.addEventListener('resize', moveIndicator);
 });
 onUnmounted(() => window.removeEventListener('resize', moveIndicator));
-
-// admin 专属入口对非 admin 隐藏（展示裁剪；服务端强校验，PRD §3.2）
-const visibleItems = items.filter((n) => !n.adminOnly || store.user?.role === 'admin');
 </script>
 
 <template>

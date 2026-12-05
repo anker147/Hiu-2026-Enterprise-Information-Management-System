@@ -8,31 +8,48 @@ import HoloFolderRing from '../components/HoloFolderRing.vue';
 import ConnectionLines from '../components/ConnectionLines.vue';
 import { storeToRefs } from 'pinia';
 import { useLibraryStore } from '../stores/library';
+import { useApprovalStore } from '../stores/approvals';
+import { useNoticeStore } from '../stores/notices';
+import { useTaskStore } from '../stores/tasks';
 import AppIcon from '../components/AppIcon.vue';
 import { useAppStore, nowGreeting, formatDate, formatTime } from '../stores/app';
 import { useToastStore } from '../stores/toast';
 import { prefersReducedMotion } from '../lib/environment';
+import { toDateInput } from '../lib/format';
 
 /**
  * 工作台 Dashboard（PRD §4.2 / §6.8 #2）：bento 网格玻璃卡片布局
- * 数据全部为 mock（PRD：前端先 mock 后对接；任一接口失败骨架屏的验收标准待接 API 后实现）
+ * 待审批 / 我的任务 / 公告取自共享 store（与审批中心、任务中心同一份数据，操作后即时反映）；
+ * 员工总数与签到为公司级示例口径（PRD：前端先 mock 后对接；骨架屏验收标准待接 API 后实现）
  */
 const router = useRouter();
 const store = useAppStore();
 const toast = useToastStore();
 const { folders } = storeToRefs(useLibraryStore());
+const approvalStore = useApprovalStore();
+const noticeStore = useNoticeStore();
+const taskStore = useTaskStore();
+
+const pendingCount = computed(() => approvalStore.inbox(store.user).length);
+const monthLeaveCount = computed(() => {
+  const month = toDateInput().slice(0, 7);
+  return approvalStore.items.filter((a) => a.submittedAt.startsWith(month)).length;
+});
+const myTaskList = computed(() => taskStore.mine(store.user?.name));
+const activeTaskCount = computed(() => myTaskList.value.filter((t) => t.progress < 100).length);
+const unreadNotices = computed(() => noticeStore.unread);
 
 // 统计卡：参数取 canonical 出厂基线（intensity≈1.0 由 variant 轮换给出），C 色用饱和中蓝——暗海军蓝会把流体压死
-const stats = [
+const stats = computed(() => [
   { eyebrow: 'ORG / 组织', label: '员工总数', value: 32, hint: '较上月 +2', trend: 'up',
     colorA: '#4C8DFF', colorB: '#38BDF8', colorC: '#0A4A8F', variant: 0 },
-  { eyebrow: 'TASK / 任务', label: '我的任务', value: 5, hint: '1 条已逾期', trend: 'down',
+  { eyebrow: 'TASK / 任务', label: '我的任务', value: myTaskList.value.length, hint: `${activeTaskCount.value} 条未完成`, trend: 'down',
     colorA: '#2DD4BF', colorB: '#4BE1FF', colorC: '#0A5C55', variant: 1 },
-  { eyebrow: 'APPROVAL / 审批', label: '待我审批', value: 3, hint: '来自技术部', trend: '',
+  { eyebrow: 'APPROVAL / 审批', label: '待我审批', value: pendingCount.value, hint: `本月请假 ${monthLeaveCount.value} 条`, trend: '',
     colorA: '#7C8CFF', colorB: '#5B9DFF', colorC: '#2A2F8F', variant: 2 },
   { eyebrow: 'CHECKIN / 考勤', label: '今日签到', value: 28, hint: '全公司 32 人', trend: 'up',
     colorA: '#22D3EE', colorB: '#67E8F9', colorC: '#0E6E6E', variant: 3 },
-];
+]);
 
 const quickTiles = [
   { label: '发起申请', icon: 'approvals', to: '/approvals' },
@@ -43,19 +60,13 @@ const quickTiles = [
   { label: '统计', icon: 'stats', to: '/stats' },
 ];
 
-const notices = [
-  { title: '关于 12 月团队建设活动报名的通知', time: '今天 10:20', unread: true },
-  { title: '系统 v1.2 功能更新说明：资料库上线', time: '昨天 18:02', unread: true },
-  { title: '本月考勤异常核对截止本周五', time: '11-25 09:30', unread: false },
-];
-
-const tasks = [
-  { title: '完成人员模块接口联调', due: '11-30', progress: 80 },
-  { title: '资料库上传安全评审', due: '12-02', progress: 45 },
-  { title: '玻璃组件库走查（对比 PRD tokens）', due: '12-03', progress: 60 },
-  { title: '审批流状态机测试用例', due: '11-28', progress: 100 },
-  { title: '粒子场性能基线测试', due: '12-05', progress: 20 },
-];
+// 公告卡 / 任务卡：取共享 store 的前几条（沿用原有展示字段）
+const notices = computed(() =>
+  noticeStore.sorted.slice(0, 3).map(({ title, time, unread }) => ({ title, time, unread })),
+);
+const tasks = computed(() =>
+  myTaskList.value.slice(0, 5).map(({ title, due, progress }) => ({ title, due, progress })),
+);
 
 
 /* 时钟 */
@@ -106,9 +117,9 @@ const connEdges = [
           <p class="hello">{{ greeting }}</p>
           <p class="date text-tertiary">{{ formatDate() }}</p>
           <p class="sub text-secondary">
-            今日有 <span class="num accent-text">3</span> 条待审批、
-            <span class="num accent-text">5</span> 条进行中的任务，公告区有
-            <span class="num accent-text">2</span> 条未读。
+            今日有 <span class="num accent-text">{{ pendingCount }}</span> 条待审批、
+            <span class="num accent-text">{{ activeTaskCount }}</span> 条进行中的任务，公告区有
+            <span class="num accent-text">{{ unreadNotices }}</span> 条未读。
           </p>
         </div>
         <div class="clock num" aria-hidden="true">{{ time }}</div>
@@ -167,7 +178,7 @@ const connEdges = [
     </GlassCard>
 
     <GlassCard class="span-4" :delay="delay(9)">
-      <h2 class="card-title">我的任务 <span class="badge warning">1 条逾期</span></h2>
+      <h2 class="card-title">我的任务 <span class="badge warning">{{ activeTaskCount }} 条未完成</span></h2>
       <ul class="task-list">
         <li v-for="t in tasks" :key="t.title" class="task">
           <div class="task-head">

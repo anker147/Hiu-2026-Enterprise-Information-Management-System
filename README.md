@@ -37,13 +37,27 @@ npm run build      # 产物 dist/，生产将由 Rust 后端托管（单 exe 交
 
 > Pages 预览更新方式：`cd frontend && npm run build && rm -rf ../docs/app && cp -r dist/* ../docs/app/`，提交推送后 Pages 自动重建。
 
-演示账号：`admin / admin123`（当前为 mock 登录，任意非空账号密码亦可进入）
+演示账号（密码均为 `admin123`，登录页可一键填入）：`admin` 管理员 · `gm` 总经理 · `manager` 部门经理（技术部）· `hr` 人力 · `finance` 财务 · `dev` 程序员 · `teacher` 教师。不同角色看到的菜单、数据和可操作项不同；连续输错 5 次锁定 10 分钟；勾选「记住登录状态」后刷新不掉线。
 
 ## 🧭 全站模块（示例数据版）
 
-工作台 · 组织 · 人员 · 任务 · 审批 · 公告 · 考勤 · 统计 · 资料库 · 日志 · 个人中心
+工作台 · 组织 · 人员 · 任务 · 审批 · 公告 · 考勤 · 统计 · 资料库 · 系统 · 日志 · 个人中心
 
-全站已铺示例数据（数据口径互相一致），统一收敛在 [`frontend/src/mock/data.js`](frontend/src/mock/data.js)——**接 API 后整文件删除**，逐项替换对照表见 [frontend/README.md](frontend/README.md) 的 mock 边界表。
+功能范围覆盖课程作业参考的页面清单（登录、工作台、员工列表与详情、组织架构、请假申请、审批中心、通知公告、权限管理），并打通了核心业务闭环：
+
+| 主线 | 已实现（前端示例数据版） |
+|---|---|
+| 请假审批 | 发起申请（自动算天数、可带附件、可存草稿）→ 待我审批（通过 / 驳回，驳回必填意见，不能自审）→ 我的申请（查看结果、撤回、再次申请）→ 审批记录与流转轨迹留存；申请人审批后在顶栏通知中心收到结果 |
+| 员工全生命周期 | 新建（含登录账号与初始密码）→ 编辑（部门 / 岗位 / 角色变动写入入职记录）→ 离职（二次确认、软删除、账号停用）；详情抽屉含基本信息、岗位、入职记录、请假记录；列表手机号默认脱敏、分页可用 |
+| 组织架构 | 卡片 / 表格 / 架构树三种视图，部门新建、编辑、删除（有员工时禁止删除） |
+| 任务 | 发布并指派任务 → 被指派人滑杆上报进度 → 100% 自动完成 |
+| 公告 | 按类型（通知 / 公告 / 制度 / 活动）发布、置顶、撤回；未读进入通知中心 |
+| 权限 | 7 角色权限基线矩阵（PRD §3.3）驱动菜单、按钮与数据范围裁剪；管理员可启停账号、调整角色 |
+| 审计 | 登录成败、人员与部门变动、审批裁决、公告与任务操作实时写入操作日志 |
+
+在系统管理页点「恢复示例数据」可把以上操作全部还原。
+
+示例数据统一收敛在 [`frontend/src/mock/data.js`](frontend/src/mock/data.js)（种子）与 `frontend/src/stores/`（各模块 store，改动保存在浏览器 localStorage）——**接 API 后删除 mock 并把 store 动作替换为接口调用**，逐项对照见 [frontend/README.md](frontend/README.md) 的 mock 边界表。
 
 ## 📐 设计基准
 
@@ -62,11 +76,11 @@ npm run build      # 产物 dist/，生产将由 Rust 后端托管（单 exe 交
 │  └─ screenshots/        # 页面截图
 └─ frontend/              # Vue 3 前端（详见 frontend/README.md）
    ├─ src/styles/         # tokens / glass / motion（设计系统）
-   ├─ src/lib/            # 粒子场 / 3D tilt / 流体 shader 引擎 / 力导模拟
-   ├─ src/components/     # FluidCard / HoloFolderRing / ConnectionLines / GlassCard…
-   ├─ src/pages/          # 11 个模块页
-   ├─ src/mock/           # ⚠ 全站示例数据（临时）
-   └─ src/stores/         # Pinia：应用状态 / Toast
+   ├─ src/lib/            # 粒子场 / 3D tilt / 流体 shader 引擎 / 权限目录 / 格式化
+   ├─ src/components/     # FluidCard / HoloFolderRing / ConnectionLines / GlassDialog…
+   ├─ src/pages/          # 12 个模块页 + 星系预览
+   ├─ src/mock/           # ⚠ 全站示例数据种子（临时）
+   └─ src/stores/         # Pinia：会话 / 组织 / 审批 / 任务 / 公告 / 日志 / 资料库
 ```
 
 ## 👥 团队分工
@@ -84,7 +98,8 @@ npm run build      # 产物 dist/，生产将由 Rust 后端托管（单 exe 交
 
 - [x] PRD v1.2 评审稿
 - [x] 前端框架 + 设计系统 + 视觉核心件
-- [x] 全站示例数据页（11 模块）
+- [x] 全站示例数据页（12 模块）
+- [x] 请假审批、员工、部门、任务、公告的前端业务闭环 + 7 角色权限裁剪（示例数据版）
 - [ ] D1：冻结 `docs/API.md`（接口契约）
 - [ ] Rust 后端（axum + rusqlite，单 exe 托管前端产物）
 - [ ] mock → 真实 API 全量替换

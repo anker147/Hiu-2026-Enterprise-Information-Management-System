@@ -11,19 +11,24 @@ export const departments = [
   { id: 4, name: '财务部', count: 4, location: 'A 座 6F', duty: '预算核算、薪酬发放与审计对接', leader: '顾晚' },
 ];
 
+/** 演示账号统一密码（PRD §4.1 默认内置 admin / admin123；其余账号为演示各角色权限差异） */
+export const DEMO_PASSWORD = 'admin123';
+
+/** state：在职 / 试用期 / 离职（离职为软删除，账号随之停用）；列表永不展示密码字段（PRD 禁令） */
 export const employees = [
-  { id: 1, name: '于航', role: 'admin', roleLabel: '管理员', dept: '管理部', position: '系统管理员', state: '在职', hired: '2024-03-11' },
-  { id: 2, name: '林岸', role: 'manager', roleLabel: '部门经理', dept: '技术部', position: '研发经理', state: '在职', hired: '2023-06-05' },
-  { id: 3, name: '陈拓', role: 'manager', roleLabel: '部门经理', dept: '市场部', position: '市场经理', state: '在职', hired: '2023-08-14' },
-  { id: 4, name: '苏禾', role: 'hr', roleLabel: '人力', dept: '人力资源', position: 'HRBP', state: '在职', hired: '2024-01-08' },
-  { id: 5, name: '顾晚', role: 'finance', roleLabel: '财务', dept: '财务部', position: '财务主管', state: '在职', hired: '2023-11-20' },
-  { id: 6, name: '沈舟', role: 'gm', roleLabel: '总经理', dept: '管理部', position: '总经理', state: '在职', hired: '2022-04-01' },
-  { id: 7, name: '陆遥', role: 'dev', roleLabel: '程序员', dept: '技术部', position: '前端工程师', state: '在职', hired: '2024-05-27' },
-  { id: 8, name: '江离', role: 'dev', roleLabel: '程序员', dept: '技术部', position: '后端工程师', state: '在职', hired: '2024-07-15' },
-  { id: 9, name: '白棠', role: 'teacher', roleLabel: '教师', dept: '市场部', position: '讲师', state: '在职', hired: '2024-09-02' },
-  { id: 10, name: '秦纾', role: 'hr', roleLabel: '人力', dept: '人力资源', position: '招聘专员', state: '离职', hired: '2023-03-13' },
-  { id: 11, name: '裴照', role: 'dev', roleLabel: '程序员', dept: '技术部', position: '测试工程师', state: '在职', hired: '2025-02-17' },
-  { id: 12, name: '云岫', role: 'finance', roleLabel: '财务', dept: '财务部', position: '会计', state: '在职', hired: '2025-03-03' },
+  { id: 1, name: '于航', role: 'admin', roleLabel: '管理员', dept: '管理部', position: '系统管理员', state: '在职', hired: '2024-03-11', username: 'admin', phone: '13800136621', email: 'yu.hang@hiu-eims.cn' },
+  { id: 2, name: '林岸', role: 'manager', roleLabel: '部门经理', dept: '技术部', position: '研发经理', state: '在职', hired: '2023-06-05', username: 'manager', phone: '13902108834', email: 'lin.an@hiu-eims.cn' },
+  { id: 3, name: '陈拓', role: 'manager', roleLabel: '部门经理', dept: '市场部', position: '市场经理', state: '在职', hired: '2023-08-14', username: 'chentuo', phone: '13701559027', email: 'chen.tuo@hiu-eims.cn' },
+  { id: 4, name: '苏禾', role: 'hr', roleLabel: '人力', dept: '人力资源', position: 'HRBP', state: '在职', hired: '2024-01-08', username: 'hr', phone: '13601883210', email: 'su.he@hiu-eims.cn' },
+  { id: 5, name: '顾晚', role: 'finance', roleLabel: '财务', dept: '财务部', position: '财务主管', state: '在职', hired: '2023-11-20', username: 'finance', phone: '13502776458', email: 'gu.wan@hiu-eims.cn' },
+  { id: 6, name: '沈舟', role: 'gm', roleLabel: '总经理', dept: '管理部', position: '总经理', state: '在职', hired: '2022-04-01', username: 'gm', phone: '13811390006', email: 'shen.zhou@hiu-eims.cn' },
+  { id: 7, name: '陆遥', role: 'dev', roleLabel: '程序员', dept: '技术部', position: '前端工程师', state: '在职', hired: '2024-05-27', username: 'dev', phone: '15003387912', email: 'lu.yao@hiu-eims.cn' },
+  { id: 8, name: '江离', role: 'dev', roleLabel: '程序员', dept: '技术部', position: '后端工程师', state: '在职', hired: '2024-07-15', username: 'jiangli', phone: '15108803346', email: 'jiang.li@hiu-eims.cn' },
+  { id: 9, name: '白棠', role: 'teacher', roleLabel: '教师', dept: '市场部', position: '讲师', state: '在职', hired: '2024-09-02', username: 'teacher', phone: '15700992815', email: 'bai.tang@hiu-eims.cn' },
+  { id: 10, name: '秦纾', role: 'hr', roleLabel: '人力', dept: '人力资源', position: '招聘专员', state: '离职', hired: '2023-03-13', username: 'qinshu', phone: '15802214709' },
+  { id: 11, name: '裴照', role: 'dev', roleLabel: '程序员', dept: '技术部', position: '测试工程师', state: '在职', hired: '2025-02-17', username: 'peizhao', phone: '18600442731', email: 'pei.zhao@hiu-eims.cn' },
+  { id: 12, name: '云岫', role: 'finance', roleLabel: '财务', dept: '财务部', position: '会计', state: '在职', hired: '2025-03-03', username: 'yunxiu', phone: '18705550183', email: 'yun.xiu@hiu-eims.cn' },
+  { id: 13, name: '闻笛', role: 'dev', roleLabel: '程序员', dept: '技术部', position: '前端工程师', state: '试用期', hired: '2026-11-02', username: 'wendi', phone: '18911736240', email: 'wen.di@hiu-eims.cn' },
 ];
 
 export const tasks = [
@@ -53,10 +58,15 @@ export const approvals = {
   ],
 };
 
+/** type：通知 / 公告 / 制度 / 活动；pinned：置顶（排序时排在最前） */
+export const NOTICE_TYPES = ['通知', '公告', '制度', '活动'];
+
 export const notices = [
-  { id: 1, title: '关于 12 月团队建设活动报名的通知', content: '12 月团队建设定于 12 月 19 日（周五）下午举行，地点：园区北馆。请各部门于 12 月 5 日前完成报名接龙，交通由公司统一安排。', time: '今天 10:20', publisher: '沈舟', unread: true },
-  { id: 2, title: '系统 v1.2 功能更新说明：资料库上线', content: '本次更新上线资料库模块（含头像上传），单文件上限 20MB，支持 pdf/office/图片/压缩包等 15 类格式。上传与下载全程鉴权，请勿上传涉密文件。', time: '昨天 18:02', publisher: '于航', unread: true },
-  { id: 3, title: '本月考勤异常核对截止本周五', content: '请存在漏签的同事于本周五（12-04）前在考勤模块完成补卡确认，逾期将计入月度考勤汇总。', time: '11-25 09:30', publisher: '苏禾', unread: false },
+  { id: 1, title: '关于 12 月团队建设活动报名的通知', content: '12 月团队建设定于 12 月 19 日（周五）下午举行，地点：园区北馆。请各部门于 12 月 5 日前完成报名接龙，交通由公司统一安排。', time: '今天 10:20', publisher: '沈舟', dept: '人力资源', type: '通知', pinned: false, unread: true },
+  { id: 2, title: '系统 v1.2 功能更新说明：资料库上线', content: '本次更新上线资料库模块（含头像上传），单文件上限 20MB，支持 pdf/office/图片/压缩包等 15 类格式。上传与下载全程鉴权，请勿上传涉密文件。', time: '昨天 18:02', publisher: '于航', dept: '管理部', type: '公告', pinned: true, unread: true },
+  { id: 3, title: '本月考勤异常核对截止本周五', content: '请存在漏签的同事于本周五（12-04）前在考勤模块完成补卡确认，逾期将计入月度考勤汇总。', time: '11-25 09:30', publisher: '苏禾', dept: '人力资源', type: '通知', pinned: false, unread: false },
+  { id: 4, title: '关于 2026 年度员工体检安排的通知', content: '本年度员工体检定于 12 月 15 日至 12 月 18 日在园区体检中心进行，各部门按批次前往，体检当日无需空腹的项目以现场指引为准。', time: '11-22 11:40', publisher: '苏禾', dept: '人力资源', type: '通知', pinned: false, unread: false },
+  { id: 5, title: '考勤与请假管理制度（2026 修订）', content: '工作日签到时段为 09:00–18:00；请假须提前在审批中心提交，病假需附医院证明；审批通过后由系统自动记入考勤汇总。', time: '11-18 15:00', publisher: '苏禾', dept: '人力资源', type: '制度', pinned: false, unread: false },
 ];
 
 export const attendance = {

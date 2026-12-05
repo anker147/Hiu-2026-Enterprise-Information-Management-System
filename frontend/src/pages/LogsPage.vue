@@ -2,9 +2,10 @@
 import { ref, computed } from 'vue';
 import GlassCard from '../components/GlassCard.vue';
 import Segmented from '../components/Segmented.vue';
-import { logs } from '../mock/data';
+import { useLogStore } from '../stores/logs';
+import { relativeStamp } from '../lib/format';
 
-/** 系统日志（PRD §4.10 / §8.3）：分域审计，admin 专属 */
+/** 系统日志（PRD §4.10 / §8.3）：分域审计，admin 专属；示例数据 + 本地操作实时留痕 */
 const domains = [
   { key: 'all', label: '全部' },
   { key: 'auth', label: '认证' },
@@ -14,7 +15,10 @@ const domains = [
   { key: 'system', label: '系统' },
 ];
 const filter = ref('all');
-const filtered = computed(() => (filter.value === 'all' ? logs : logs.filter((l) => l.domain === filter.value)));
+const logs = useLogStore();
+const filtered = computed(() => (filter.value === 'all' ? logs.items : logs.items.filter((l) => l.domain === filter.value)));
+/** 本地新写入的记录带时间戳 at，按「今天 / 昨天」相对显示；示例记录沿用原写法 */
+const stamp = (l) => (l.at ? relativeStamp(l.at) : l.time);
 
 const DOMAIN_BADGE = { auth: 'accent', org: 'success', task: 'warning', approval: 'success', system: 'danger' };
 const DOMAIN_NAME = { auth: '认证', org: '组织', task: '任务', approval: '审批', system: '系统' };
@@ -25,7 +29,7 @@ const DOMAIN_NAME = { auth: '认证', org: '组织', task: '任务', approval: '
     <div class="page-head">
       <div>
         <h1 class="page-title">操作日志</h1>
-        <p class="page-sub text-tertiary">安全事件强制留痕（PRD §8.3）· 仅管理员可见 · 示例数据</p>
+        <p class="page-sub text-tertiary">安全事件强制留痕（PRD §8.3）· 仅管理员可见 · 登录、人员与审批等操作实时记录</p>
       </div>
     </div>
 
@@ -41,7 +45,7 @@ const DOMAIN_NAME = { auth: '认证', org: '组织', task: '任务', approval: '
             <td><span class="badge" :class="DOMAIN_BADGE[l.domain]">{{ DOMAIN_NAME[l.domain] }}</span></td>
             <td>{{ l.text }}</td>
             <td class="num text-secondary">{{ l.ip }}</td>
-            <td class="num text-secondary">{{ l.time }}</td>
+            <td class="num text-secondary">{{ stamp(l) }}</td>
           </tr>
           <tr v-if="!filtered.length">
             <td colspan="4" class="text-tertiary empty-row">该域暂无日志</td>

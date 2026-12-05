@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted, onUnmounted } from 'vue';
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
 import { useAppStore } from '../stores/app';
 import { useToastStore } from '../stores/toast';
 
@@ -45,6 +45,7 @@ const boardH = ref(0);
 const orbPos = ref({ x: 96, y: 200 });
 
 const entryPos = ref(props.folders.map(() => ({ x: 0, y: 0 })));
+const extraHeight = computed(() => Math.max(0, props.folders.length - 8) * 74);
 const ENTRY_W = 320;
 const ENTRY_H = 66;
 const ORB_R = 48;  // 球 CSS 盒 96×96 的半径（中心 = 左上角 + 48）
@@ -241,6 +242,12 @@ function onResize() {
 }
 
 
+watch(() => props.folders.map((f) => f.id), (ids, previousIds) => {
+  const previous = new Map(previousIds.map((id, i) => [id, entryPos.value[i]]));
+  const { entries } = computeHome(boardW.value, 560 + extraHeight.value);
+  entryPos.value = ids.map((id, i) => (userMoved && previous.get(id)) || entries[i]);
+}, { flush: 'sync' });
+
 onMounted(() => {
   initLayout();
   ro = new ResizeObserver(onResize);
@@ -250,7 +257,7 @@ onUnmounted(() => ro?.disconnect());
 </script>
 
 <template>
-  <div ref="board" class="board"
+  <div ref="board" class="board" :style="extraHeight ? { minHeight: `${560 + extraHeight}px` } : null"
        @pointerdown="onPointerDown"
        @pointermove="onPointerMove"
        @pointerup="onPointerUp"

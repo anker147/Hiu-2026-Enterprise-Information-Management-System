@@ -55,6 +55,20 @@ const routes = [
     component: PAGES[n.path.slice(1)] || PlaceholderPage,
     meta: { title: n.title, icon: n.icon, adminOnly: n.adminOnly, placeholder: false },
   })),
+  // 临时预览页（关联星系 / 力导向布局对比用，不挂导航）
+  {
+    path: '/galaxy',
+    name: 'galaxy',
+    component: () => import('../pages/GalaxyPreviewPage.vue'),
+    meta: { title: '关联星系' },
+  },
+  // 临时预览页（力导向布局对比用，不挂导航）
+  {
+    path: '/layout-preview',
+    name: 'layout-preview',
+    component: () => import('../pages/LayoutPreviewPage.vue'),
+    meta: { title: '布局预览' },
+  },
   { path: '/:pathMatch(.*)*', redirect: '/' },
 ];
 

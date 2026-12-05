@@ -108,6 +108,17 @@ export const folders = [
   { id: 8, name: '图片素材', count: 64, icon: 'sparkles', updated: '11-15', colorA: '#A78BFA', colorB: '#818CF8', colorC: '#2E1065' },
 ];
 
+/** 示例分类关联，待接资料库接口后替换。 */
+export const fileLinks = [
+  { a: '项目文档', b: '会议纪要', w: 0.58, label: '纪要关联项目' },
+  { a: '项目文档', b: '合同档案', w: 0.62, label: '合同绑定项目' },
+  { a: '合同档案', b: '财务报表', w: 0.55, label: '合同驱动结算' },
+  { a: '项目文档', b: '人事档案', w: 0.38, label: '项目人力投入' },
+  { a: '财务报表', b: '人事档案', w: 0.31, label: '薪酬核算关联' },
+  { a: '培训资料', b: '规章制度', w: 0.47, label: '制度培训材料' },
+  { a: '培训资料', b: '图片素材', w: 0.29, label: '课件配图引用' },
+];
+
 /** 统计页图表数据 */
 export const statsCharts = {
   dept: [{ name: '技术部', v: 14 }, { name: '市场部', v: 9 }, { name: '人力资源', v: 5 }, { name: '财务部', v: 4 }],

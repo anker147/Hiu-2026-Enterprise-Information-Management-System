@@ -6,7 +6,8 @@ import GlassButton from '../components/GlassButton.vue';
 import StatCard from '../components/StatCard.vue';
 import HoloFolderRing from '../components/HoloFolderRing.vue';
 import ConnectionLines from '../components/ConnectionLines.vue';
-import { folders } from '../mock/data';
+import { storeToRefs } from 'pinia';
+import { useLibraryStore } from '../stores/library';
 import AppIcon from '../components/AppIcon.vue';
 import { useAppStore, nowGreeting, formatDate, formatTime } from '../stores/app';
 import { useToastStore } from '../stores/toast';
@@ -19,6 +20,7 @@ import { prefersReducedMotion } from '../lib/environment';
 const router = useRouter();
 const store = useAppStore();
 const toast = useToastStore();
+const { folders } = storeToRefs(useLibraryStore());
 
 // 统计卡：参数取 canonical 出厂基线（intensity≈1.0 由 variant 轮换给出），C 色用饱和中蓝——暗海军蓝会把流体压死
 const stats = [

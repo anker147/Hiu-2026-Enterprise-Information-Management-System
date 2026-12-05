@@ -1,12 +1,14 @@
 <script setup>
-import { ref, computed } from 'vue';
+import { ref, computed, nextTick } from 'vue';
+import { storeToRefs } from 'pinia';
 import GlassCard from '../components/GlassCard.vue';
 import GlassButton from '../components/GlassButton.vue';
 import Segmented from '../components/Segmented.vue';
 import AppIcon from '../components/AppIcon.vue';
 import { useToastStore } from '../stores/toast';
 import { useAppStore } from '../stores/app';
-import { files as seedFiles, folders } from '../mock/data';
+import { files as seedFiles, fileLinks } from '../mock/data';
+import { useLibraryStore, canCreateLibraryFolder } from '../stores/library';
 import RelevanceGraph from '../components/RelevanceGraph.vue';
 import RelevanceInsight from '../components/RelevanceInsight.vue';
 
@@ -14,27 +16,38 @@ import RelevanceInsight from '../components/RelevanceInsight.vue';
 const toast = useToastStore();
 const store = useAppStore();
 const canManage = computed(() => ['admin', 'hr'].includes(store.user?.role)); // files.manage 基线
+const library = useLibraryStore();
+const { folders } = storeToRefs(library);
+const canCreate = computed(() => canCreateLibraryFolder(store.user?.role));
 const tab = ref('all');
-const cats = ['all', ...folders.map((f) => f.name)];
+const cats = computed(() => ['all', ...folders.value.map((f) => f.name)]);
 const list = ref([...seedFiles]);
 const dragging = ref(false);
+const folderDialog = ref(null);
+const folderName = ref('');
+const folderError = ref('');
+const nameInput = ref(null);
 
-/** 子文档行（图谱增密）：每分类取 2 个示例文档名 */
-const docsByCat = folders.reduce((m, f) => {
-  m[f.name] = seedFiles.filter((x) => x.cat === f.name).slice(0, 2).map((x) => x.name.replace(/\.[a-z0-9]+$/i, ''));
-  return m;
-}, {});
+const docsByCat = computed(() => Object.fromEntries(folders.value.map((f) => [f.name,
+  list.value.filter((x) => x.cat === f.name).slice(0, 2).map((x) => x.name.replace(/\.[a-z0-9]+$/i, '')),
+])));
 
-/** ⚠ 示例关联边——接 GET /api/v1/files/relevance 后删除（每条线有业务含义） */
-const fileLinks = [
-  { a: '项目文档', b: '会议纪要', w: 0.58, label: '纪要关联项目' },
-  { a: '项目文档', b: '合同档案', w: 0.62, label: '合同绑定项目' },
-  { a: '合同档案', b: '财务报表', w: 0.55, label: '合同驱动结算' },
-  { a: '项目文档', b: '人事档案', w: 0.38, label: '项目人力投入' },
-  { a: '财务报表', b: '人事档案', w: 0.31, label: '薪酬核算关联' },
-  { a: '培训资料', b: '规章制度', w: 0.47, label: '制度培训材料' },
-  { a: '培训资料', b: '图片素材', w: 0.29, label: '课件配图引用' },
-];
+async function openFolderDialog() {
+  folderName.value = '';
+  folderError.value = '';
+  folderDialog.value.showModal();
+  await nextTick();
+  nameInput.value?.focus();
+}
+
+function createFolder() {
+  const { folder, error, persisted } = library.createFolder(folderName.value, store.user?.role);
+  if (error) { folderError.value = error; return; }
+  tab.value = folder.name;
+  folderDialog.value.close();
+  if (persisted) toast.success(`已新建「${folder.name}」，星系已添加对应水母`);
+  else toast.info('文件夹已新建，但浏览器无法保存，刷新后会丢失');
+}
 
 function onGraphSelect(cat) {
   tab.value = cat;
@@ -71,8 +84,24 @@ function remove(f) {
         <h1 class="page-title">资料库</h1>
         <p class="page-sub text-tertiary">单文件 ≤ 20MB · 白名单 15 类 · 全员可浏览下载 · 示例数据</p>
       </div>
-      <GlassButton variant="primary" @click="pickFile"><AppIcon name="plus" :size="14" /> 上传文件</GlassButton>
+      <div class="head-actions">
+        <GlassButton v-if="canCreate" @click="openFolderDialog"><AppIcon name="folder" :size="14" /> 新建文件夹</GlassButton>
+        <GlassButton variant="primary" @click="pickFile"><AppIcon name="plus" :size="14" /> 上传文件</GlassButton>
+      </div>
     </div>
+
+    <dialog ref="folderDialog" class="folder-dialog glass-card" aria-labelledby="new-folder-title">
+      <form class="folder-form" @submit.prevent="createFolder">
+        <h2 id="new-folder-title">新建文件夹</h2>
+        <label for="new-folder-name">文件夹名称</label>
+        <input id="new-folder-name" ref="nameInput" v-model="folderName" class="glass-input" maxlength="40" />
+        <p v-if="folderError" class="folder-error" role="alert">{{ folderError }}</p>
+        <div class="head-actions">
+          <GlassButton @click="folderDialog.close()">取消</GlassButton>
+          <GlassButton variant="primary" type="submit">创建</GlassButton>
+        </div>
+      </form>
+    </dialog>
 
     <!-- 资料相关性暗场板（1:1 对齐 Control AI 参考帧；点击条目联动下方筛选） -->
     <RelevanceGraph :folders="folders" :links="fileLinks" :docs="docsByCat" @select="onGraphSelect" />
@@ -147,6 +176,12 @@ export default {
 
 <style scoped>
 @import './page.css';
+.folder-dialog { width: min(420px, calc(100% - 32px)); padding: var(--sp-5); color: var(--text-primary); background: var(--bg-base); }
+.folder-dialog::backdrop { background: rgb(5 8 20 / 65%); backdrop-filter: blur(5px); }
+.folder-form { display: grid; gap: var(--sp-3); }
+.folder-form h2, .folder-error { margin: 0; }
+.folder-form .head-actions { justify-content: flex-end; }
+.folder-error { color: var(--danger); }
 .dropzone {
   display: flex;
   flex-direction: column;

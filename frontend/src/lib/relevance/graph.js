@@ -209,6 +209,128 @@ export function stats(graph) {
   };
 }
 
+/* —— 力导向布局（移植原项目 forceLayout，适配企业数据：分类锚点 + 分层半径） —— */
+const rad = (d) => (d * Math.PI) / 180;
+/** 以节点 id 播种的确定性随机，保证每次布局一致 */
+function seededRng(seed) {
+  let s = 0;
+  for (const c of String(seed)) s = (s * 31 + c.charCodeAt(0)) >>> 0;
+  return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+}
+
+/**
+ * @param {{nodes: Array, links: Array, index: Map}} graph
+ * @param {{folders: Array}} ctx  用于取分类锚点角度
+ * @returns {Object<string, [number, number]>} 节点 id → [x, y]（以中心为原点）
+ */
+export function forceLayout(graph, { folders = [], yRatio = 0.82 } = {}) {
+  const N = graph.nodes;
+  const idx = graph.index;
+
+  // 分类锚点：8 个分类均分圆周，文档朝所属分类方向聚拢
+  const anchors = new Map();
+  folders.forEach((f, i) => {
+    const ang = -90 + (i * 360) / Math.max(1, folders.length);
+    anchors.set('folder:' + f.name, ang);
+  });
+  const anchorOf = (n) => {
+    if (n.kind === 'core') return null;
+    if (n.kind === 'folder') return anchors.get(n.id) ?? null;
+    if (n.kind === 'doc' && n.cat) return anchors.get('folder:' + n.cat) ?? null;
+    return null;
+  };
+  const radiusOf = (n) =>
+    n.kind === 'core' ? 0 : n.kind === 'folder' ? 210 : CONTENT.has(n.kind) ? 340 : 430;
+
+  // 初速度置零 + 按锚点角度撒点
+  for (const n of N) {
+    const r = seededRng(n.id);
+    const ang = anchorOf(n);
+    const base = ang == null ? r() * Math.PI * 2 : rad(ang);
+    const spread = ang == null ? 6.28 : 1.15;
+    const baseAng = base + (r() - 0.5) * spread;
+    const R = radiusOf(n);
+    n.x = Math.cos(baseAng) * R * (0.8 + r() * 0.4);
+    n.y = Math.sin(baseAng) * R * (0.8 + r() * 0.4);
+    n.vx = 0;
+    n.vy = 0;
+  }
+
+  const rest = { contain: 120, ref: 95, tag: 54, resonance: 175 };
+  const strength = { contain: 0.05, ref: 0.06, tag: 0.09, resonance: 0.006 };
+  const ITER = 520;
+
+  for (let it = 0; it < ITER; it += 1) {
+    const alpha = 1 - it / ITER;
+    // 斥力
+    for (let i = 0; i < N.length; i += 1) {
+      for (let j = i + 1; j < N.length; j += 1) {
+        const A = N[i];
+        const B = N[j];
+        let dx = B.x - A.x;
+        let dy = B.y - A.y;
+        let d2 = dx * dx + dy * dy || 0.01;
+        const charge =
+          (A.kind === 'tag' || B.kind === 'tag' ? 1200 : 3400) *
+          (A.kind === 'folder' && B.kind === 'folder' ? 3 : 1);
+        const f = (charge / d2) * alpha;
+        const d = Math.sqrt(d2);
+        dx /= d;
+        dy /= d;
+        A.vx -= dx * f;
+        A.vy -= dy * f;
+        B.vx += dx * f;
+        B.vy += dy * f;
+      }
+    }
+    // 弹簧
+    for (const l of graph.links) {
+      const A = idx.get(l.a);
+      const B = idx.get(l.b);
+      if (!A || !B) continue;
+      const dx = B.x - A.x;
+      const dy = B.y - A.y;
+      const d = Math.hypot(dx, dy) || 0.01;
+      const k = (d - (rest[l.kind] ?? 120)) * (strength[l.kind] ?? 0.05) * alpha;
+      A.vx += (dx / d) * k;
+      A.vy += (dy / d) * k;
+      B.vx -= (dx / d) * k;
+      B.vy -= (dy / d) * k;
+    }
+    // 锚点牵引 + 向心 + 阻尼
+    for (const n of N) {
+      const ang = anchorOf(n);
+      if (n.kind === 'core') {
+        n.x = 0;
+        n.y = 0;
+        n.vx = 0;
+        n.vy = 0;
+        continue;
+      }
+      if (ang != null) {
+        if (n.kind === 'folder') {
+          const R = 210;
+          n.vx += (Math.cos(rad(ang)) * R - n.x) * 0.04;
+          n.vy += (Math.sin(rad(ang)) * R - n.y) * 0.04;
+        } else {
+          const R = 340;
+          n.vx += (Math.cos(rad(ang)) * R - n.x) * 0.006;
+          n.vy += (Math.sin(rad(ang)) * R - n.y) * 0.006;
+        }
+      } else {
+        n.vx -= n.x * 0.002;
+        n.vy -= n.y * 0.002;
+      }
+      n.x += n.vx;
+      n.y += n.vy;
+      n.vx *= 0.55;
+      n.vy *= 0.55;
+    }
+  }
+
+  return Object.fromEntries(N.map((n) => [n.id, [n.x, n.y * yRatio]]));
+}
+
 /* —— 本地图谱问答（规则匹配，不调用 AI；语义与原项目 askGraph 一致） —— */
 export function askGraph(graph, question) {
   const q = String(question || '').trim();

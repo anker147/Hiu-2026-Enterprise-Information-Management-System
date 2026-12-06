@@ -170,10 +170,19 @@ function onItemTap(i) {
 }
 
 /* —— 降级：fx 关 → 芯片行 —— */
+// 舞台的尺寸观察：特效关闭时舞台会被销毁，重新打开后是新元素，所以每次开启都重新观察当前这一个
+function observeStage() {
+  measure();
+  if (!ro) ro = new ResizeObserver(measure);
+  ro.disconnect();
+  ro.observe(stageEl.value);
+}
+// flush: post —— 开启特效时等舞台渲染出来再量，否则拿不到元素
 watch(fx, (on) => {
-  if (on) start();
-  else stop();
-});
+  if (!on) { stop(); return; }
+  if (stageEl.value) observeStage();
+  start();
+}, { flush: 'post' });
 
 const onVisibility = () => {
   if (document.hidden) stop();
@@ -181,9 +190,8 @@ const onVisibility = () => {
 };
 
 onMounted(() => {
-  measure();
-  ro = new ResizeObserver(measure);
-  ro.observe(stageEl.value);
+  // 以降级形态挂载（特效关 / reduced-motion）时没有舞台，不观察；等特效打开再补
+  if (stageEl.value) observeStage();
   document.addEventListener('visibilitychange', onVisibility);
   start();
 });

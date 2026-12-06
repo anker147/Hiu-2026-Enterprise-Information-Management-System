@@ -1,24 +1,32 @@
 <script setup>
-import { ref, computed, watch } from 'vue';
+import { ref, computed } from 'vue';
+import { useRoute } from 'vue-router';
 import { storeToRefs } from 'pinia';
 import GlassCard from '../components/GlassCard.vue';
 import GlassButton from '../components/GlassButton.vue';
 import Segmented from '../components/Segmented.vue';
 import AppIcon from '../components/AppIcon.vue';
+import AppPager from '../components/AppPager.vue';
 import ConfirmDialog from '../components/ConfirmDialog.vue';
 import EmployeeDialog from '../components/EmployeeDialog.vue';
 import EmployeeDrawer from '../components/EmployeeDrawer.vue';
+import EmptyState from '../components/EmptyState.vue';
+import UserAvatar from '../components/UserAvatar.vue';
 import { useToastStore } from '../stores/toast';
 import { useAppStore } from '../stores/app';
 import { useOrgStore, EMP_STATES } from '../stores/org';
-import { can, scopeOf, STATE_BADGE } from '../lib/permissions';
+import { can, scopeOf, STATE_BADGE, ROLE_LABELS } from '../lib/permissions';
 import { maskPhone } from '../lib/format';
+import { downloadCsv } from '../lib/csv';
+import { usePagination } from '../lib/pagination';
 
 /**
- * 员工管理（PRD §4.3 / 课程参考 §3.3）：工号 / 姓名 / 部门 / 岗位 / 手机号（默认脱敏）/ 入职日期 / 状态 / 操作。
+ * 员工管理（PRD §4.3）：工号 / 姓名 / 部门 / 岗位 / 手机号（默认脱敏）/ 入职日期 / 状态 / 操作。
+ * 列表：关键字搜索（姓名 / 编号 / 手机号 / 岗位）、部门与职务筛选、每页 10 条、导出 CSV（PRD §4.12）。
  * 查看 = 详情抽屉；编辑 / 离职按权限点裁剪（people.manage：admin、hr；people.dismiss：仅 admin）；
  * 部门经理只能看本部门。真实鉴权在服务端，这里只是展示裁剪。
  */
+const route = useRoute();
 const toast = useToastStore();
 const store = useAppStore();
 const org = useOrgStore();
@@ -30,27 +38,22 @@ const canDismiss = computed(() => can(role.value, 'people.dismiss'));
 /** scope = department 的角色只看本部门 */
 const ownDeptOnly = computed(() => scopeOf(role.value, 'people.view') === 'department');
 
-const keyword = ref('');
+/** 全局搜索跳转（/people?q=关键字）带入初始关键字；页面按 fullPath 挂载，查询串变化会重新进入 */
+const keyword = ref(String(route.query.q || ''));
 const deptFilter = ref('all');
+const roleFilter = ref('all');
 const stateFilter = ref('all');
 const showPhone = ref(false);
-const page = ref(1);
 const PAGE_SIZE = 10;
 
-const AV_COLORS = [
-  ['#5B8CFF', '#38BDF8'], ['#8B5CF6', '#6366F1'], ['#2DD4BF', '#38BDF8'],
-  ['#F472B6', '#8B5CF6'], ['#60A5FA', '#93C5FD'], ['#22D3EE', '#5EEAD4'],
-];
-const avatarStyle = (e) => {
-  const c = AV_COLORS[e.id % AV_COLORS.length];
-  return { '--c1': c[0], '--c2': c[1] };
-};
 const empNo = (e) => String(e.id).padStart(4, '0');
 
 const scoped = computed(() =>
   ownDeptOnly.value ? employees.value.filter((e) => e.dept === store.user.deptName) : employees.value,
 );
 const deptNames = computed(() => ['all', ...new Set(scoped.value.map((e) => e.dept))]);
+/** 职务筛选项只列范围内出现过的角色 */
+const roleNames = computed(() => [...new Set(scoped.value.map((e) => e.role))]);
 const activeCount = computed(() => scoped.value.filter((e) => e.state !== '离职').length);
 const trialCount = computed(() => scoped.value.filter((e) => e.state === '试用期').length);
 
@@ -60,21 +63,12 @@ const filtered = computed(() =>
     const hay = [e.name, empNo(e), e.phone, e.position, e.username].map((v) => String(v || '').toLowerCase());
     if (kw && !hay.some((v) => v.includes(kw))) return false;
     if (deptFilter.value !== 'all' && e.dept !== deptFilter.value) return false;
+    if (roleFilter.value !== 'all' && e.role !== roleFilter.value) return false;
     if (stateFilter.value !== 'all' && e.state !== stateFilter.value) return false;
     return true;
   }),
 );
-const totalPages = computed(() => Math.max(1, Math.ceil(filtered.value.length / PAGE_SIZE)));
-const paged = computed(() => filtered.value.slice((page.value - 1) * PAGE_SIZE, page.value * PAGE_SIZE));
-/** 页码窗口：最多 5 个，围绕当前页 */
-const pageList = computed(() => {
-  const n = totalPages.value;
-  const start = Math.max(1, Math.min(page.value - 2, n - 4));
-  return Array.from({ length: Math.min(5, n) }, (_, i) => start + i);
-});
-watch([keyword, deptFilter, stateFilter], () => {
-  page.value = 1;
-});
+const { page, pageList, total, totalPages, items: paged } = usePagination(filtered, PAGE_SIZE, [keyword, deptFilter, roleFilter, stateFilter]);
 
 const empDialog = ref(null);
 const confirmDlg = ref(null);
@@ -108,6 +102,20 @@ async function dismiss(e) {
   org.dismiss(e.id, store.user);
   toast.success(`已为「${e.name}」办理离职`);
 }
+/** 导出当前筛选结果（PRD §4.12）；不含密码字段，手机号跟随列表的脱敏开关 */
+function exportCsv() {
+  downloadCsv('员工列表', filtered.value, [
+    { key: 'id', title: '工号', value: empNo },
+    { key: 'name', title: '姓名' },
+    { key: 'dept', title: '部门' },
+    { key: 'position', title: '岗位' },
+    { key: 'roleLabel', title: '职务' },
+    { key: 'phone', title: '手机号', value: (e) => (showPhone.value ? e.phone || '' : maskPhone(e.phone)) },
+    { key: 'hired', title: '入职日期' },
+    { key: 'state', title: '状态' },
+  ]);
+  toast.success(`已导出 ${filtered.value.length} 条员工记录`);
+}
 </script>
 
 <template>
@@ -121,6 +129,9 @@ async function dismiss(e) {
         </p>
       </div>
       <div class="head-actions">
+        <GlassButton variant="glass" :disabled="!filtered.length" @click="exportCsv">
+          <AppIcon name="download" :size="14" /> 导出 CSV
+        </GlassButton>
         <GlassButton variant="glass" :aria-label="showPhone ? '手机号脱敏显示' : '显示完整手机号'" @click="showPhone = !showPhone">
           <AppIcon :name="showPhone ? 'eyeOff' : 'eye'" :size="14" /> {{ showPhone ? '脱敏显示' : '显示完整号码' }}
         </GlassButton>
@@ -131,18 +142,22 @@ async function dismiss(e) {
     </div>
 
     <div class="filter-bar">
-      <input v-model="keyword" class="filter-input" placeholder="搜索姓名 / 工号 / 手机号 / 岗位" />
+      <input v-model="keyword" type="search" class="filter-input" placeholder="搜索姓名 / 工号 / 手机号 / 岗位" aria-label="搜索员工" />
       <Segmented
         v-model="deptFilter"
         :tabs="deptNames.map((d) => ({ key: d, label: d === 'all' ? '全部部门' : d }))"
       />
+      <select v-model="roleFilter" class="glass-input filter-select" aria-label="按职务筛选">
+        <option value="all">全部职务</option>
+        <option v-for="r in roleNames" :key="r" :value="r">{{ ROLE_LABELS[r] || r }}</option>
+      </select>
       <Segmented
         v-model="stateFilter"
         :tabs="[{ key: 'all', label: '全部状态' }, ...EMP_STATES.map((s) => ({ key: s, label: s }))]"
       />
     </div>
 
-    <GlassCard class="table-card" :hoverable="false">
+    <GlassCard v-pane-flash="deptFilter + '|' + stateFilter + '|' + roleFilter + '|' + page" class="table-card" :hoverable="false">
       <table class="g-table">
         <thead>
           <tr>
@@ -154,7 +169,7 @@ async function dismiss(e) {
             <td class="num text-secondary">{{ empNo(e) }}</td>
             <td>
               <button type="button" class="emp-cell emp-link" @click="drawer.open(e)">
-                <span class="avatar-dot" :style="avatarStyle(e)">{{ e.name.slice(0, 1) }}</span>
+                <UserAvatar :src="e.avatar" :name="e.name" :size="28" />
                 <span class="td-strong">{{ e.name }}</span>
               </button>
             </td>
@@ -176,25 +191,14 @@ async function dismiss(e) {
             </td>
           </tr>
           <tr v-if="!paged.length">
-            <td colspan="8" class="text-tertiary empty-row">无匹配员工</td>
+            <td colspan="8" class="empty-row">
+              <EmptyState compact icon="users" title="无匹配员工" hint="换个关键词，或把部门 / 职务 / 状态筛选切回「全部」" />
+            </td>
           </tr>
         </tbody>
       </table>
+      <AppPager v-model:page="page" :page-list="pageList" :total="total" :total-pages="totalPages" :page-size="PAGE_SIZE" />
     </GlassCard>
-
-    <div v-if="filtered.length" class="pager" aria-label="分页">
-      <span>共 {{ filtered.length }} 条 · 每页 {{ PAGE_SIZE }} 条</span>
-      <button class="pg" :disabled="page === 1" aria-label="上一页" @click="page -= 1">‹</button>
-      <button
-        v-for="p in pageList"
-        :key="p"
-        class="pg num"
-        :class="{ cur: p === page }"
-        :aria-label="`第 ${p} 页`"
-        @click="page = p"
-      >{{ p }}</button>
-      <button class="pg" :disabled="page === totalPages" aria-label="下一页" @click="page += 1">›</button>
-    </div>
 
     <EmployeeDialog ref="empDialog" />
     <ConfirmDialog ref="confirmDlg" />
@@ -217,5 +221,4 @@ async function dismiss(e) {
 tr.off td { opacity: 0.6; }
 .td-ops .op-btn.danger:hover { color: var(--danger); border-color: rgba(248, 113, 113, 0.4); background: rgba(248, 113, 113, 0.1); }
 .empty-row { text-align: center; padding: 32px 0 !important; }
-.pager .pg:disabled { opacity: 0.35; cursor: not-allowed; }
 </style>

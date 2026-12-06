@@ -244,7 +244,7 @@ const relCount = (list) => list.length;
 .rel-title .num { color: var(--text-secondary); font-weight: 600; }
 .rel-empty { margin: 0; font-size: var(--fs-12); opacity: 0.7; }
 
-.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .rel-chip {
   display: inline-flex;
   align-items: center;
@@ -298,14 +298,14 @@ const relCount = (list) => list.length;
   border-radius: var(--radius-input);
   border: none;
   background: var(--accent);
-  color: #0B0F1E;
+  color: var(--on-accent);
   display: grid;
   place-items: center;
   cursor: pointer;
 }
 .ask-btn:hover { filter: brightness(1.08); }
 
-.examples { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.examples { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .example {
   padding: 3px 10px;
   border-radius: 999px;
@@ -331,7 +331,7 @@ const relCount = (list) => list.length;
 .card-title { margin: 0 0 5px; font-size: var(--fs-13); font-weight: 600; color: var(--text-primary); }
 .card-text { margin: 0 0 9px; font-size: var(--fs-12); line-height: 1.6; }
 
-.pairs { display: flex; flex-direction: column; gap: 5px; }
+.pairs { display: flex; flex-direction: column; gap: 8px; }
 .pair {
   display: flex;
   align-items: center;

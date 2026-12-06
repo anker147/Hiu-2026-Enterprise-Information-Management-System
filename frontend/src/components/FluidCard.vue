@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted, onUnmounted, computed, watchEffect } from 'vue';
+import { ref, onMounted, onUnmounted, computed, watch, watchEffect } from 'vue';
 import { createFluidCard, webglAvailable } from '../lib/fluid/engine';
 import { useAppStore } from '../stores/app';
 import { prefersReducedMotion } from '../lib/environment';
@@ -67,6 +67,12 @@ onMounted(() => {
     cssFallback.value = !(wantWebGL && renderer);
   });
 });
+
+// 配色 prop 变化（系统调色板切换）：渲染器原地换色；CSS 兜底走模板里的 --fa/--fb/--fc 自动跟随
+watch(
+  () => [props.colorA, props.colorB, props.colorC],
+  ([colorA, colorB, colorC]) => renderer?.setColors({ colorA, colorB, colorC }),
+);
 
 onUnmounted(() => {
   renderer?.destroy();

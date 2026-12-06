@@ -1,6 +1,7 @@
 <script setup>
-import { ref, onMounted, onUnmounted, watchEffect } from 'vue';
+import { ref, onMounted, onUnmounted, watch, watchEffect } from 'vue';
 import { createParticleField } from '../lib/particles';
+import { activeTheme, rgbTriplet } from '../lib/theme';
 import { useAppStore } from '../stores/app';
 import { useToastStore } from '../stores/toast';
 
@@ -28,6 +29,12 @@ watchEffect(() => {
   if (!store.fxOn) f.setMode('off');
   else f.setMode(store.particleMode);
 });
+
+// 系统调色板：粒子三色跟随极光光斑
+watch(
+  () => activeTheme.aurora,
+  (aurora) => engine.value?.setPalette(aurora.map(rgbTriplet)),
+);
 
 onUnmounted(() => engine.value?.destroy());
 </script>

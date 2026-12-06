@@ -27,6 +27,7 @@ export const useLogStore = defineStore('logs', {
       this.items.unshift({
         id,
         domain,
+        actor: actor?.name || '',
         text,
         ip: actor ? `192.168.1.${10 + (actor.id % 40)}` : '127.0.0.1',
         at: Date.now(),

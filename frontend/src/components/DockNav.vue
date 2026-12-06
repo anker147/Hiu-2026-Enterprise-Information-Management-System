@@ -15,7 +15,8 @@ const store = useAppStore();
 
 const items = NAV_ITEMS;
 const listEl = ref(null);
-const indicator = ref({ top: 6, height: 40, opacity: 0 });
+// 指示条位移只补间 transform（top 固定），不补间 top / height（PRD §6.6 红线）
+const indicator = ref({ y: 0, height: 32, opacity: 0 });
 
 // 入口按权限点裁剪（展示裁剪；服务端强校验，PRD §3.2）：如人员页对 dev / teacher 隐藏、系统管理仅 admin
 const visibleItems = computed(() => items.filter((n) => !n.perm || can(store.user?.role, n.perm)));
@@ -31,7 +32,7 @@ function moveIndicator() {
   }
   const el = listEl.value.querySelectorAll('.dock-item')[idx];
   if (!el) return;
-  indicator.value = { top: el.offsetTop + 6, height: el.clientHeight - 12, opacity: 1 };
+  indicator.value = { y: el.offsetTop, height: el.clientHeight - 12, opacity: 1 };
 }
 
 watch(() => route.path, () => nextTick(moveIndicator));
@@ -47,7 +48,11 @@ onUnmounted(() => window.removeEventListener('resize', moveIndicator));
     <div ref="listEl" class="dock-list">
       <span
         class="dock-indicator"
-        :style="{ top: indicator.top + 'px', height: indicator.height + 'px', opacity: indicator.opacity }"
+        :style="{
+          transform: `translateY(${indicator.y}px)`,
+          height: indicator.height + 'px',
+          opacity: indicator.opacity,
+        }"
         aria-hidden="true"
       ></span>
       <router-link
@@ -83,13 +88,14 @@ onUnmounted(() => window.removeEventListener('resize', moveIndicator));
 }
 .dock-indicator {
   position: absolute;
+  top: 6px; /* 与 .dock-item 的上下留白（6px）对齐，纵向位移交给 transform */
   left: 0;
   width: 100%;
   border-radius: 14px;
   background: rgba(var(--accent-rgb), 0.16);
   border: 1px solid rgba(var(--accent-rgb), 0.28);
   transition:
-    top 480ms var(--ease-spring),
+    transform 480ms var(--ease-spring),
     opacity 240ms var(--ease-standard);
   pointer-events: none;
 }

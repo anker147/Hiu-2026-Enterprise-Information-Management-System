@@ -6,7 +6,7 @@
  * - 页面隐藏暂停；reduced-motion 时只画一帧静态
  */
 
-const PALETTE = ['56, 189, 248', '139, 92, 246', '244, 114, 182']; // aurora-1/2/3
+const DEFAULT_PALETTE = ['56, 189, 248', '139, 92, 246', '244, 114, 182']; // aurora-1/2/3 的默认值
 
 import { prefersReducedMotion } from './environment';
 
@@ -20,6 +20,8 @@ export function createParticleField(canvas, { onDegrade } = {}) {
   let running = false;
   let mode = 'live'; // live | static | off
   let degraded = false;
+  // 当前三色（与极光光斑同源，系统调色板可运行时替换）；粒子只记色相序号，取色在绘制时
+  let palette = DEFAULT_PALETTE;
 
   const mouse = { x: 0.5, y: 0.5, tx: 0.5, ty: 0.5 };
   const parallax = { x: 0, y: 0 };
@@ -43,7 +45,7 @@ export function createParticleField(canvas, { onDegrade } = {}) {
   }
 
   function spawn(anywhere) {
-    const color = PALETTE[Math.floor(Math.random() * PALETTE.length)];
+    const tone = Math.floor(Math.random() * palette.length);
     return {
       x: Math.random() * w,
       y: anywhere ? Math.random() * h : -8,
@@ -53,9 +55,16 @@ export function createParticleField(canvas, { onDegrade } = {}) {
       tws: 0.004 + Math.random() * 0.012,       // 闪烁速度
       vx: (Math.random() - 0.5) * 0.12,
       vy: 0.04 + Math.random() * 0.10,
-      color,
+      tone,
       depth: 0.35 + Math.random() * 0.65,       // 视差深度
     };
+  }
+
+  /** 替换三色（['r, g, b', ...]）：已有粒子原地换色，静态模式下立即重绘 */
+  function setPalette(list) {
+    if (!Array.isArray(list) || list.length !== 3) return;
+    palette = list.map((c) => String(c));
+    if (mode === 'static') drawStatic();
   }
 
   function step() {
@@ -73,7 +82,7 @@ export function createParticleField(canvas, { onDegrade } = {}) {
       const alpha = p.a * (0.72 + 0.28 * Math.sin(p.tw));
       ctx.beginPath();
       ctx.arc(px, py, p.r, 0, Math.PI * 2);
-      ctx.fillStyle = `rgba(${p.color}, ${alpha.toFixed(3)})`;
+      ctx.fillStyle = `rgba(${palette[p.tone]}, ${alpha.toFixed(3)})`;
       ctx.fill();
     }
   }
@@ -83,7 +92,7 @@ export function createParticleField(canvas, { onDegrade } = {}) {
     for (const p of particles) {
       ctx.beginPath();
       ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-      ctx.fillStyle = `rgba(${p.color}, ${p.a.toFixed(3)})`;
+      ctx.fillStyle = `rgba(${palette[p.tone]}, ${p.a.toFixed(3)})`;
       ctx.fill();
     }
   }
@@ -152,6 +161,7 @@ export function createParticleField(canvas, { onDegrade } = {}) {
 
   return {
     setMode,
+    setPalette,
     destroy() {
       stop();
       window.removeEventListener('resize', resize);

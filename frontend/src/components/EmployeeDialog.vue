@@ -2,13 +2,17 @@
 import { ref, reactive, computed, nextTick } from 'vue';
 import GlassDialog from './GlassDialog.vue';
 import GlassButton from './GlassButton.vue';
+import AppIcon from './AppIcon.vue';
+import UserAvatar from './UserAvatar.vue';
 import { useOrgStore, EMP_STATES } from '../stores/org';
 import { ROLES } from '../lib/permissions';
 import { toDateInput } from '../lib/format';
 import { hashSecret } from '../lib/hash';
+import { AVATAR_ACCEPT, compressImage } from '../lib/files';
 
 /**
- * 员工新建 / 编辑表单（PRD §4.3）：姓名、登录账号、初始密码（仅新建）、部门、角色、入职日期、状态。
+ * 员工新建 / 编辑表单（PRD §4.3）：姓名、登录账号、初始密码（仅新建）、部门、角色、入职日期、状态；
+ * 可选头像（选图后前端压缩为 512×512，PRD §4.11）；新建时可勾选「首次登录须修改密码」（PRD §4.1）。
  * 密码只在新建时采集且不回显；用 promise 返回表单数据：const data = await dlg.value.open(employee?)
  */
 const org = useOrgStore();
@@ -17,12 +21,28 @@ const nameInput = ref(null);
 const editing = ref(null);
 const form = reactive(blankForm());
 const errors = ref({});
+const avatarInput = ref(null);
 
 function blankForm() {
   return {
-    name: '', username: '', password: '', phone: '', email: '',
+    name: '', username: '', password: '', phone: '', email: '', avatar: '', mustChangePwd: false,
     dept: '', role: 'dev', position: '', hired: toDateInput(), state: '在职',
   };
+}
+async function onAvatarPicked(e) {
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  errors.value.avatar = '';
+  if (!file) return;
+  if (file.size > 5 * 1024 * 1024) {
+    errors.value.avatar = '图片不能超过 5MB';
+    return;
+  }
+  try {
+    form.avatar = await compressImage(file);
+  } catch (err) {
+    errors.value.avatar = err?.message || '图片处理失败，请换一张试试';
+  }
 }
 const isEdit = computed(() => !!editing.value);
 let resolveFn = null;
@@ -34,6 +54,7 @@ function open(employee = null) {
     username: employee.username || '',
     phone: employee.phone || '',
     email: employee.email || '',
+    avatar: employee.avatar || '',
     dept: employee.dept,
     role: employee.role,
     position: employee.position,
@@ -80,12 +101,14 @@ async function submit() {
     position: form.position.trim(),
     hired: form.hired,
     state: form.state,
+    avatar: form.avatar,
   };
   if (isEdit.value) {
     data.id = editing.value.id;
     data.accountState = data.state === '离职' ? 'disabled' : 'enabled';
   } else {
     data.passwordHash = await hashSecret(form.password); // 只交摘要，明文不进入 store / 浏览器存储
+    data.mustChangePwd = !!form.mustChangePwd;
   }
   dlg.value.close();
   resolveFn?.(data);
@@ -101,6 +124,23 @@ defineExpose({ open });
 <template>
   <GlassDialog ref="dlg" :title="isEdit ? `编辑员工 · ${editing.name}` : '新建员工'" width="620px" @close="onCancel">
     <form id="emp-dlg-form" class="form-grid" novalidate @submit.prevent="submit">
+      <!-- 头像（选填）：选图后前端压缩为 512×512 JPEG；未上传时显示姓名首字 -->
+      <div class="f-field span-2">
+        <span class="f-label">头像</span>
+        <div class="avatar-row">
+          <button type="button" class="avatar-pick" :class="{ empty: !form.avatar }" aria-label="选择头像" @click="avatarInput.click()">
+            <UserAvatar :src="form.avatar" :name="form.name || '?'" :size="52" />
+            <span class="avatar-mask" aria-hidden="true"><AppIcon name="camera" :size="15" /></span>
+          </button>
+          <div class="avatar-side">
+            <GlassButton @click="avatarInput.click()"><AppIcon name="upload" :size="13" /> {{ form.avatar ? '重新选择' : '选择图片' }}</GlassButton>
+            <GlassButton v-if="form.avatar" @click="form.avatar = ''">移除</GlassButton>
+            <input ref="avatarInput" type="file" :accept="AVATAR_ACCEPT" hidden @change="onAvatarPicked" />
+          </div>
+          <span class="f-hint">选填 · JPG / PNG / WebP，保存前压缩为 512×512；显示在顶栏、员工列表与名片卡</span>
+        </div>
+        <p v-if="errors.avatar" class="field-error">{{ errors.avatar }}</p>
+      </div>
       <div class="f-field">
         <label class="f-label" for="emp-name">姓名<i class="req">*</i></label>
         <input id="emp-name" ref="nameInput" v-model="form.name" class="glass-input" maxlength="20" placeholder="如：林岸" />
@@ -161,6 +201,13 @@ defineExpose({ open });
           <p v-if="errors.password" class="field-error">{{ errors.password }}</p>
           <p v-else class="f-hint">仅用于首次登录，列表与详情均不展示密码</p>
         </div>
+        <div class="f-field span-2">
+          <label class="check-row">
+            <input v-model="form.mustChangePwd" type="checkbox" />
+            首次登录须修改密码
+          </label>
+          <p class="f-hint">勾选后，该员工用初始密码登录时必须先设置新密码（PRD §4.1）</p>
+        </div>
       </template>
     </form>
     <template #foot>
@@ -169,3 +216,32 @@ defineExpose({ open });
     </template>
   </GlassDialog>
 </template>
+
+<style scoped>
+.avatar-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; min-height: 52px; }
+.avatar-pick {
+  position: relative;
+  flex: none;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: none;
+  cursor: pointer;
+  overflow: hidden;
+  box-shadow: 0 4px 18px rgba(var(--accent-rgb), 0.35);
+}
+.avatar-mask {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  background: rgba(5, 8, 20, 0.55);
+  opacity: 0;
+  transition: opacity var(--dur-micro) var(--ease-standard);
+}
+.avatar-pick.empty .avatar-mask,
+.avatar-pick:hover .avatar-mask,
+.avatar-pick:focus-visible .avatar-mask { opacity: 1; }
+.avatar-side { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+</style>

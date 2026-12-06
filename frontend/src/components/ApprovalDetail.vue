@@ -24,7 +24,7 @@ const range = computed(() => {
 </script>
 
 <template>
-  <GlassDialog ref="dlg" width="640px" @close="current = null">
+  <GlassDialog ref="dlg" width="640px" @closed="current = null">
     <template #head>
       <h2 class="dlg-title ad-title">
         申请详情 <span class="num ad-code">{{ item?.code }}</span>
@@ -90,7 +90,8 @@ const range = computed(() => {
 .ad-who { margin-left: 4px; font-size: var(--fs-13); color: var(--text-secondary); }
 .ad-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  /* 等宽四列放不下「2026-12-04 09:30」会折行，按内容长短分配列宽（起止 / 提交时间更宽） */
+  grid-template-columns: 1.3fr 0.8fr 1.5fr 0.9fr;
   gap: 10px;
   margin: 0;
 }

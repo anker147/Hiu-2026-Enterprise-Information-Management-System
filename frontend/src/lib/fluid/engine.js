@@ -115,6 +115,7 @@ function hexToRgb(hex) {
   const n = parseInt(hex.slice(1), 16);
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
 }
+const lightened = (rgb) => rgb.map((v) => Math.min(1, v * 0.72 + 0.42));
 
 function compile(gl, type, src) {
   const sh = gl.createShader(type);
@@ -173,11 +174,19 @@ export function createFluidCard(canvas, opts = {}) {
     U[name] = gl.getUniformLocation(prog, name);
   }
 
-  const colorA = hexToRgb(opts.colorA || '#5B8CFF');
-  const colorB = hexToRgb(opts.colorB || '#38BDF8');
-  const colorC = hexToRgb(opts.colorC || '#172554');
+  let colorA = hexToRgb(opts.colorA || '#5B8CFF');
+  let colorB = hexToRgb(opts.colorB || '#38BDF8');
+  let colorC = hexToRgb(opts.colorC || '#172554');
   // 高光色 = B 向白提亮（palette 驱动，替代 canonical 硬编码 cyan 高光）
-  const glow = colorB.map((v) => Math.min(1, v * 0.72 + 0.42));
+  let glow = lightened(colorB);
+
+  /** 更新配色（系统调色板切换时由宿主调用）：只换 uniform，着色器与动画状态不变 */
+  function setColors(c = {}) {
+    if (c.colorA) colorA = hexToRgb(c.colorA);
+    if (c.colorB) colorB = hexToRgb(c.colorB);
+    if (c.colorC) colorC = hexToRgb(c.colorC);
+    glow = lightened(colorB);
+  }
 
   const state = {
     speed: opts.speed ?? 0.9,
@@ -297,6 +306,7 @@ export function createFluidCard(canvas, opts = {}) {
 
   return {
     setQuality,
+    setColors,
     bindPointer,
     destroy() {
       stop();

@@ -1,10 +1,12 @@
 import { defineStore } from 'pinia';
 import { approvals as seedApprovals, employees as seedEmployees } from '../mock/data';
 import { scopeOf } from '../lib/permissions';
-import { daysBetween, toDateInput, toDateTime } from '../lib/format';
+import { daysBetween, toDateInput, toDateTime, shiftDay, shiftStamp } from '../lib/format';
 import { useLogStore } from './logs';
 
-const STORAGE_KEY = 'eims.approvals.v1';
+const STORAGE_KEY = 'eims.approvals.v2';
+/** 示例申请的日期以 2026-12-04 为基准书写；种子时整体平移到「今天」 */
+const SEED_REF = '2026-12-04';
 
 /** 申请类型（PRD §4.5 五类 + 课程参考的「其他」） */
 export const LEAVE_TYPES = ['年假', '事假', '病假', '串休', '婚假', '其他'];
@@ -35,8 +37,8 @@ function seed() {
       applicant: a.name,
       dept: emp?.dept ?? '—',
       type: a.type,
-      start: `2026-${a.start}`,
-      end: `2026-${a.end}`,
+      start: shiftDay(`2026-${a.start}`, SEED_REF),
+      end: shiftDay(`2026-${a.end}`, SEED_REF),
       days: a.days,
       reason: a.reason,
       attachment: null,
@@ -50,16 +52,16 @@ function seed() {
     };
   };
   const pending = seedApprovals.pending.map((a, i) =>
-    build(a, i, '待审批', ['2026-12-04 09:30', '2026-11-28 16:10', '2026-11-27 10:05'][i]),
+    build(a, i, '待审批', ['2026-12-04 09:30', '2026-11-28 16:10', '2026-11-27 10:05'].map((t) => shiftStamp(t, SEED_REF))[i]),
   );
   const decided = [
-    { approver: '沈舟', decidedAt: '2026-12-03 14:20' },
-    { approver: '沈舟', decidedAt: '2026-10-16 09:40' },
-    { approver: '沈舟', decidedAt: '2026-11-05 09:15' },
-    { approver: '林岸', decidedAt: '2026-11-10 14:05' },
+    { approver: '沈舟', decidedAt: shiftStamp('2026-12-03 14:20', SEED_REF) },
+    { approver: '沈舟', decidedAt: shiftStamp('2026-10-16 09:40', SEED_REF) },
+    { approver: '沈舟', decidedAt: shiftStamp('2026-11-05 09:15', SEED_REF) },
+    { approver: '林岸', decidedAt: shiftStamp('2026-11-10 14:05', SEED_REF) },
   ];
   const mine = seedApprovals.mine.map((a, i) =>
-    build(a, i, a.state === '审批中' ? '待审批' : a.state, ['2026-12-01 09:12', '2026-10-15 10:30', '2026-11-04 17:20', '2026-11-10 08:50'][i], decided[i]),
+    build(a, i, a.state === '审批中' ? '待审批' : a.state, ['2026-12-01 09:12', '2026-10-15 10:30', '2026-11-04 17:20', '2026-11-10 08:50'].map((t) => shiftStamp(t, SEED_REF))[i], decided[i]),
   );
   return { items: [...mine, ...pending], seen: mine.filter((a) => FINAL.has(a.status)).map((a) => a.id) };
 }

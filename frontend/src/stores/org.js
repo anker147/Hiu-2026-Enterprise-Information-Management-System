@@ -104,13 +104,30 @@ export const useOrgStore = defineStore('org', {
       useLogStore().write('org', `${actor.name} 为「${e.name}」办理离职`, actor);
       return { persisted };
     },
-    /** 设置口令摘要（新建员工 / 个人中心改密）；明文不进入 store */
+    /** 设置口令摘要（新建员工 / 改密）；明文不进入 store。改密后解除「首次登录须改密」 */
     setPassword(id, passwordHash, actor) {
       const e = this.employees.find((x) => x.id === id);
       if (!e) return { error: '账号不存在' };
       e.passwordHash = passwordHash;
+      e.mustChangePwd = false;
       const persisted = this.persist();
       if (actor) useLogStore().write('auth', `${actor.name} 修改密码`, actor);
+      return { persisted };
+    },
+    /** 非安全上下文算不出口令摘要时：只解除「首次登录须改密」，口令保持不变 */
+    skipMustChangePwd(id) {
+      const e = this.employees.find((x) => x.id === id);
+      if (!e) return { error: '账号不存在' };
+      e.mustChangePwd = false;
+      return { persisted: this.persist() };
+    },
+    /** 设置头像（PRD §4.11）：前端已压缩为 512×512 JPEG；接 API 后换 POST /api/v1/files（category=avatar），旧头像由服务端吊销并物理删除 */
+    setAvatar(id, avatar, actor) {
+      const e = this.employees.find((x) => x.id === id);
+      if (!e) return { error: '员工不存在' };
+      e.avatar = avatar;
+      const persisted = this.persist();
+      useLogStore().write('system', `${actor.name} ${avatar ? '更换' : '移除'}头像`, actor);
       return { persisted };
     },
     addDepartment(data, actor) {

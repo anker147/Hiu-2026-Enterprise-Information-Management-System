@@ -1,16 +1,23 @@
 <script setup>
-import { ref, computed } from 'vue';
+import { ref, computed, onMounted } from 'vue';
+import { useRoute } from 'vue-router';
 import GlassCard from '../components/GlassCard.vue';
 import GlassButton from '../components/GlassButton.vue';
+import GlassDialog from '../components/GlassDialog.vue';
 import Segmented from '../components/Segmented.vue';
 import AppIcon from '../components/AppIcon.vue';
 import ConfirmDialog from '../components/ConfirmDialog.vue';
+import EmptyState from '../components/EmptyState.vue';
 import { useToastStore } from '../stores/toast';
 import { useAppStore } from '../stores/app';
 import { useNoticeStore, NOTICE_TYPES } from '../stores/notices';
 import { can } from '../lib/permissions';
 
-/** 公告通知（PRD §4.6 + 课程参考 §3.7）：标题 / 类型 / 发布部门 / 发布人 / 时间 / 置顶 / 查看详情；发布与撤回需 notice.publish */
+/**
+ * 公告通知（PRD §4.6）：标题 / 类型 / 发布部门 / 发布人 / 时间 / 置顶 / 查看详情；发布与撤回需 notice.publish。
+ * 阅读弹窗走统一的 GlassDialog；/notices?open=<id> 可直接打开指定公告（顶栏通知与全局搜索会这样跳转）。
+ */
+const route = useRoute();
 const toast = useToastStore();
 const store = useAppStore();
 const notices = useNoticeStore();
@@ -22,6 +29,7 @@ const shown = computed(() => (typeFilter.value === 'all' ? list.value : list.val
 const reading = ref(null);
 const publishing = ref(false);
 const draft = ref(blank());
+const readDlg = ref(null);
 
 function blank() {
   return { title: '', content: '', type: '通知', pinned: false };
@@ -31,6 +39,11 @@ const TYPE_BADGE = { 通知: 'accent', 公告: 'success', 制度: 'warning', 活
 function open(n) {
   notices.markRead(n.id);
   reading.value = n;
+  readDlg.value?.open();
+}
+/** 退场过渡结束后再清空内容，避免淡出时弹窗先变空 */
+function onReadClosed() {
+  reading.value = null;
 }
 function publish() {
   if (!draft.value.title.trim()) { toast.error('请填写公告标题'); return; }
@@ -44,10 +57,18 @@ async function revoke(n) {
   const ok = await confirmDlg.value.ask({ title: '撤回公告', text: `确认撤回「${n.title}」？撤回后全员不可见。`, confirmText: '撤回' });
   if (!ok) return;
   notices.revoke(n.id, store.user);
-  if (reading.value?.id === n.id) reading.value = null;
+  if (reading.value?.id === n.id) readDlg.value?.close();
   toast.success(`已撤回「${n.title}」`);
 }
 const confirmDlg = ref(null);
+
+onMounted(() => {
+  const id = Number(route.query.open);
+  if (!id) return;
+  const n = list.value.find((x) => x.id === id);
+  if (n) open(n);
+  else toast.info('该公告已被撤回或不存在');
+});
 </script>
 
 <template>
@@ -55,7 +76,7 @@ const confirmDlg = ref(null);
     <div class="page-head">
       <div>
         <h1 class="page-title">公告通知</h1>
-        <p class="page-sub text-tertiary">未读 {{ notices.unread }} 条 · 共 {{ list.length }} 条 · 示例数据</p>
+        <p class="page-sub text-tertiary">未读 {{ notices.unread }} 条 · 共 {{ list.length }} 条</p>
       </div>
       <div class="head-actions">
         <GlassButton v-if="canPublish" variant="primary" @click="publishing = !publishing">
@@ -98,14 +119,18 @@ const confirmDlg = ref(null);
       :tabs="[{ key: 'all', label: '全部类型', badge: list.length }, ...NOTICE_TYPES.map((t) => ({ key: t, label: t, badge: list.filter((n) => n.type === t).length || '' }))]"
     />
 
-    <div class="notice-list">
+    <div v-pane-flash="typeFilter" class="notice-list">
       <GlassCard
         v-for="(n, i) in shown"
         :key="n.id"
         class="notice-card"
         hoverable
         :delay="i * 35"
+        role="button"
+        tabindex="0"
+        :aria-label="`阅读公告：${n.title}`"
         @click="open(n)"
+        @keydown.enter.prevent="open(n)"
       >
         <span v-if="n.unread" class="unread-dot" aria-label="未读"></span>
         <div class="notice-main">
@@ -127,27 +152,26 @@ const confirmDlg = ref(null);
         >撤回</button>
       </GlassCard>
       <GlassCard v-if="!shown.length" class="notice-card empty-card" :hoverable="false">
-        <p class="empty text-tertiary">该类型下暂无公告</p>
+        <EmptyState icon="notice" title="该类型下暂无公告" hint="切换「全部类型」查看其它公告" />
       </GlassCard>
     </div>
 
     <!-- 阅读弹窗 -->
-    <teleport to="body">
-      <transition name="modal">
-        <div v-if="reading" class="modal-mask" @click.self="reading = null">
-          <div class="modal glass-card pad" role="dialog" aria-labelledby="notice-modal-title">
-            <div class="modal-meta-row">
-              <span class="badge" :class="TYPE_BADGE[reading.type]">{{ reading.type }}</span>
-              <span v-if="reading.pinned" class="badge neutral"><AppIcon name="pin" :size="11" /> 置顶</span>
-            </div>
-            <h2 id="notice-modal-title" class="modal-title">{{ reading.title }}</h2>
-            <p class="modal-meta text-tertiary">{{ reading.dept }} · {{ reading.publisher }} · <span class="num">{{ reading.time }}</span></p>
-            <p class="modal-body text-secondary">{{ reading.content }}</p>
-            <GlassButton variant="primary" class="modal-btn" @click="reading = null">知道了</GlassButton>
-          </div>
+    <GlassDialog ref="readDlg" title="公告详情" width="560px" @closed="onReadClosed">
+      <template v-if="reading">
+        <div class="modal-meta-row">
+          <span class="badge" :class="TYPE_BADGE[reading.type]">{{ reading.type }}</span>
+          <span v-if="reading.pinned" class="badge neutral"><AppIcon name="pin" :size="11" /> 置顶</span>
         </div>
-      </transition>
-    </teleport>
+        <h2 class="modal-title">{{ reading.title }}</h2>
+        <p class="modal-meta text-tertiary">{{ reading.dept }} · {{ reading.publisher }} · <span class="num">{{ reading.time }}</span></p>
+        <p class="modal-body text-secondary">{{ reading.content }}</p>
+      </template>
+      <template #foot>
+        <GlassButton v-if="canPublish && reading" variant="danger" @click="revoke(reading)">撤回公告</GlassButton>
+        <GlassButton variant="primary" @click="readDlg.close()">知道了</GlassButton>
+      </template>
+    </GlassDialog>
 
     <ConfirmDialog ref="confirmDlg" />
   </div>
@@ -166,8 +190,8 @@ const confirmDlg = ref(null);
   gap: 12px;
   cursor: pointer;
 }
+.notice-card:focus-visible { outline: 2px solid rgba(var(--accent-rgb), 0.7); outline-offset: 2px; }
 .empty-card { cursor: default; }
-.empty { margin: 0; width: 100%; text-align: center; }
 .unread-dot {
   flex: none;
   margin-top: 8px;
@@ -175,7 +199,7 @@ const confirmDlg = ref(null);
   height: 8px;
   border-radius: 50%;
   background: var(--accent-to);
-  box-shadow: 0 0 8px rgba(56, 189, 248, 0.7);
+  box-shadow: 0 0 8px rgba(var(--accent-to-rgb), 0.7);
 }
 .notice-main { flex: 1; min-width: 0; }
 .notice-title { margin: 0; font-size: var(--fs-16); font-weight: 600; }
@@ -200,20 +224,8 @@ const confirmDlg = ref(null);
   transition: all var(--dur-micro) var(--ease-standard);
 }
 .op-revoke:hover { background: rgba(248, 113, 113, 0.16); }
-.modal-mask {
-  position: fixed;
-  inset: 0;
-  z-index: 60;
-  display: grid;
-  place-items: center;
-  background: rgba(5, 8, 20, 0.6);
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
-}
-.modal { width: min(560px, 92vw); }
 .modal-meta-row { display: flex; gap: 8px; margin-bottom: 10px; }
-.modal-title { margin: 0; font-size: var(--fs-20); font-weight: 600; }
+.modal-title { margin: 0; font-size: var(--fs-20); font-weight: 600; line-height: 1.4; }
 .modal-meta { margin: 8px 0 0; font-size: var(--fs-12); }
 .modal-body { margin: 16px 0 0; line-height: 1.8; white-space: pre-wrap; }
-.modal-btn { margin-top: 20px; width: 100%; }
 </style>

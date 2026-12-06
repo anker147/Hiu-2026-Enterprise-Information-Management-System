@@ -1,13 +1,12 @@
-/* 动效体系（PRD §6.5 液态动效清单） */
+/* 动效体系（PRD §6.5 液态动效清单）—— 位移动效只用 transform / opacity / filter（PRD §6.6 红线） */
 
-/* 卡片入场：上浮 + 淡入 + 模糊涌入（配合 stagger 交错） */
+/* 卡片入场：上浮 + 淡入 + 模糊涌入（配合 stagger 交错）。
+   用 backwards 填充：延时期间保持起始态，结束后回到元素自身样式——这样入场动画不会盖住 hover 上浮等后续过渡 */
 .enter {
-  opacity: 0;
-  animation: card-enter var(--dur-enter) var(--ease-spring) forwards;
+  animation: card-enter var(--dur-enter) var(--ease-spring) backwards;
 }
 @keyframes card-enter {
   from { opacity: 0; transform: translateY(16px); filter: blur(6px); }
-  to   { opacity: 1; transform: translateY(0);    filter: blur(0); }
 }
 
 /* 路由切换（液态）：旧页 blur+scale 退场，新页自下方涌入 */
@@ -36,7 +35,7 @@
 .toast-enter-active, .toast-leave-active { transition: all 240ms var(--ease-spring); }
 .toast-enter-from, .toast-leave-to { opacity: 0; transform: translateY(-12px) scale(0.96); }
 
-/* 签到涟漪（PRD §6.5 #7） */
+/* 签到涟漪（PRD §6.5 #7）：8px 圆点放大到 220px，用 scale 而非改宽高 */
 .ripple {
   position: absolute;
   inset: 0;
@@ -50,7 +49,67 @@
   pointer-events: none;
 }
 @keyframes ripple {
-  to { width: 220px; height: 220px; opacity: 0; }
+  to { transform: scale(27.5); opacity: 0; }
+}
+
+/* 表格行入场：逐行淡入（每行 30ms，整体 ≤ 600ms，与卡片 stagger 同节奏）；只动 opacity，不干扰表格布局 */
+.rows-in tr { animation: row-in 360ms var(--ease-standard) backwards; }
+.rows-in tr:nth-child(1) { animation-delay: 40ms; }
+.rows-in tr:nth-child(2) { animation-delay: 70ms; }
+.rows-in tr:nth-child(3) { animation-delay: 100ms; }
+.rows-in tr:nth-child(4) { animation-delay: 130ms; }
+.rows-in tr:nth-child(5) { animation-delay: 160ms; }
+.rows-in tr:nth-child(6) { animation-delay: 190ms; }
+.rows-in tr:nth-child(7) { animation-delay: 220ms; }
+.rows-in tr:nth-child(n + 8) { animation-delay: 240ms; }
+@keyframes row-in {
+  from { opacity: 0; }
+}
+
+/* 路由切换的轻量档：特效关闭 / reduced-motion / 帧率降级时不再硬切，退化为 ≤160ms 淡入淡出（PRD §6.7） */
+.page-lite-enter-active { transition: opacity 140ms var(--ease-standard); }
+.page-lite-leave-active { transition: opacity 80ms var(--ease-standard); }
+.page-lite-enter-from, .page-lite-leave-to { opacity: 0; }
+
+/* ─────────────────────────────────────────────────────────────
+   页内切换（页签 / 分段器 / 侧栏导航 / 视图切换，components/PaneSwitch.vue）
+   新面板沿切换轴从行进方向弹入：线性位移 + spring，与分段器滑块同时长同曲线（480ms）；
+   旧面板反向滑出。只补间 transform / opacity（PRD §6.6 红线）——离场面板脱离文档流，
+   容器高度即时等于新面板，不对 height 补间。
+   ───────────────────────────────────────────────────────────── */
+.pane-switch {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.pane-switch > * { grid-area: 1 / 1; min-width: 0; }
+/* 宿主里只有条件渲染的内容（如资料库的文件夹网格）：内容不在时整层不占位，避免多出一个卡片间距 */
+.pane-switch:empty { display: none; }
+/* 宿主为纵向 flex、面板需撑满剩余高度时使用（考勤概览卡等） */
+.pane-fill { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.pane-stack { display: flex; flex-direction: column; gap: var(--pane-gap, 0px); }
+/* 单根面板的外层（不改变布局） */
+.pane-body { min-width: 0; }
+.pane-enter-active {
+  transition:
+    transform var(--dur-enter) var(--ease-spring),
+    opacity 200ms var(--ease-standard);
+}
+.pane-leave-active {
+  position: absolute;
+  inset: 0 0 auto 0;
+  pointer-events: none;
+  transition:
+    transform 200ms var(--ease-standard),
+    opacity 140ms var(--ease-standard);
+}
+.pane-enter-from { opacity: 0; transform: translate(var(--pane-dx, 0px), var(--pane-dy, 0px)); }
+.pane-leave-to { opacity: 0; transform: translate(calc(var(--pane-dx, 0px) * -0.5), calc(var(--pane-dy, 0px) * -0.5)); }
+
+/* 筛选 / 翻页后的列表轻量重入（v-pane-flash）：8px 位移 + 淡入，不重挂子元素 */
+.pane-flash { animation: pane-flash 240ms var(--ease-standard) backwards; }
+@keyframes pane-flash {
+  from { opacity: 0; transform: translateX(8px); }
 }
 
 /* 呼吸（装饰件） */
@@ -60,22 +119,91 @@
   50%      { transform: scale(1.035); }
 }
 
-/* 降级：系统级减少动效 —— 关粒子/入场/tilt，仅保留 ≤160ms 透明度过渡（PRD §6.7） */
+/* ─────────────────────────────────────────────────────────────
+   降级（PRD §6.7）：系统级「减少动效」与应用级特效开关同语义——
+   关闭装饰性循环与位移动效，仅保留 ≤160ms 的透明度过渡。
+   两段规则的选择器保持一致，改一处要同步另一处。
+   ───────────────────────────────────────────────────────────── */
 @media (prefers-reduced-motion: reduce) {
-  .enter { animation: rm-fade 1ms forwards; }
-  .aurora::before, .aurora::after { animation: none; }
-  .breath { animation: none; }
-  .page-enter-active, .page-leave-active,
-  .modal-enter-active, .modal-leave-active {
-    transition: opacity 160ms var(--ease-standard);
-  }
-  .page-enter-from { transform: none; filter: none; }
-  .page-leave-to { transform: none; filter: none; }
-  .modal-enter-from, .modal-leave-to { transform: none; filter: none; }
-}
-@keyframes rm-fade { from { opacity: 0; } to { opacity: 1; } }
+  .enter { animation: rm-fade 160ms var(--ease-standard) backwards; animation-delay: 0ms !important; }
+  .rows-in tr { animation: none; }
+  .pane-flash { animation: rm-fade 160ms var(--ease-standard) backwards !important; }
+  .aurora::before, .aurora::after,
+  .breath, .fluid-fallback,
+  .bell svg, .bell .dot, .skeleton::after,
+  .login-card.shake, .field-error.shake { animation: none !important; }
+  .ripple-dot { animation: dot-fade 160ms var(--ease-standard) forwards !important; }
+  .ripple { animation: ripple-fade 700ms var(--ease-standard) forwards !important; }
 
-/* 应用级特效开关（个人中心/顶栏切换）与 prefers-reduced-motion 同语义 */
-html.fx-off .enter { animation: rm-fade 1ms forwards; }
-html.fx-off .aurora::before, html.fx-off .aurora::after { animation: none; }
-html.fx-off .breath { animation: none; }
+  /* 登录页开屏：不做滑入 / 模糊浮现 / 弹性划入，整体淡入 */
+  .login-page .login-brand, .login-page .brand-hero, .login-page .brand-hero-desc,
+  .login-page .brand-chip, .login-page .brand-foot, .login-page .login-card,
+  .login-page .login-card-title, .login-page .login-subline, .login-page .login-tabs, .login-page .login-body {
+    animation: rm-fade 160ms var(--ease-standard) backwards !important;
+    animation-delay: 0ms !important;
+  }
+
+  .page-enter-active, .page-leave-active,
+  .pane-enter-active, .pane-leave-active,
+  .modal-enter-active, .modal-leave-active,
+  .toast-enter-active, .toast-leave-active,
+  .pop-enter-active, .pop-leave-active,
+  .tick-pop-enter-active, .tick-pop-leave-active {
+    transition: opacity 160ms var(--ease-standard) !important;
+  }
+  .page-enter-from, .page-leave-to,
+  .pane-enter-from, .pane-leave-to,
+  .modal-enter-from, .modal-leave-to,
+  .toast-enter-from, .toast-leave-to,
+  .pop-enter-from, .pop-leave-to,
+  .tick-pop-enter-from, .tick-pop-leave-to { transform: none !important; filter: none !important; }
+
+  /* 弹窗 / 抽屉 / 滑块：不做位移与模糊，仅淡入淡出 */
+  .glass-dialog, .glass-dialog::backdrop, .dr { transition: opacity 160ms var(--ease-standard) !important; }
+  .glass-dialog, .dr-panel { transform: none !important; filter: none !important; }
+  .seg-thumb, .mswitch .knob { transition: none !important; }
+  .dock-indicator { transition: opacity 160ms var(--ease-standard) !important; }
+  .glass-card.hoverable:hover, .glass-btn:active, .tile:active { transform: none !important; }
+}
+html.fx-off .enter { animation: rm-fade 160ms var(--ease-standard) backwards; animation-delay: 0ms !important; }
+html.fx-off .rows-in tr { animation: none; }
+html.fx-off .pane-flash { animation: rm-fade 160ms var(--ease-standard) backwards !important; }
+html.fx-off .aurora::before, html.fx-off .aurora::after,
+html.fx-off .breath, html.fx-off .fluid-fallback,
+html.fx-off .bell svg, html.fx-off .bell .dot, html.fx-off .skeleton::after,
+html.fx-off .login-card.shake, html.fx-off .field-error.shake { animation: none !important; }
+html.fx-off .ripple-dot { animation: dot-fade 160ms var(--ease-standard) forwards !important; }
+html.fx-off .ripple { animation: ripple-fade 700ms var(--ease-standard) forwards !important; }
+/* 登录页开屏：不做滑入 / 模糊浮现 / 弹性划入，整体淡入（与上一段保持一致） */
+html.fx-off .login-page .login-brand, html.fx-off .login-page .brand-hero, html.fx-off .login-page .brand-hero-desc,
+html.fx-off .login-page .brand-chip, html.fx-off .login-page .brand-foot, html.fx-off .login-page .login-card,
+html.fx-off .login-page .login-card-title, html.fx-off .login-page .login-subline,
+html.fx-off .login-page .login-tabs, html.fx-off .login-page .login-body {
+  animation: rm-fade 160ms var(--ease-standard) backwards !important;
+  animation-delay: 0ms !important;
+}
+html.fx-off .page-enter-active, html.fx-off .page-leave-active,
+html.fx-off .pane-enter-active, html.fx-off .pane-leave-active,
+html.fx-off .modal-enter-active, html.fx-off .modal-leave-active,
+html.fx-off .toast-enter-active, html.fx-off .toast-leave-active,
+html.fx-off .pop-enter-active, html.fx-off .pop-leave-active,
+html.fx-off .tick-pop-enter-active, html.fx-off .tick-pop-leave-active {
+  transition: opacity 160ms var(--ease-standard) !important;
+}
+html.fx-off .page-enter-from, html.fx-off .page-leave-to,
+html.fx-off .pane-enter-from, html.fx-off .pane-leave-to,
+html.fx-off .modal-enter-from, html.fx-off .modal-leave-to,
+html.fx-off .toast-enter-from, html.fx-off .toast-leave-to,
+html.fx-off .pop-enter-from, html.fx-off .pop-leave-to,
+html.fx-off .tick-pop-enter-from, html.fx-off .tick-pop-leave-to { transform: none !important; filter: none !important; }
+html.fx-off .glass-dialog, html.fx-off .glass-dialog::backdrop, html.fx-off .dr {
+  transition: opacity 160ms var(--ease-standard) !important;
+}
+html.fx-off .glass-dialog, html.fx-off .dr-panel { transform: none !important; filter: none !important; }
+html.fx-off .seg-thumb, html.fx-off .mswitch .knob { transition: none !important; }
+html.fx-off .dock-indicator { transition: opacity 160ms var(--ease-standard) !important; }
+html.fx-off .glass-card.hoverable:hover, html.fx-off .glass-btn:active, html.fx-off .tile:active { transform: none !important; }
+
+@keyframes rm-fade { from { opacity: 0; } }
+@keyframes dot-fade { to { opacity: 0; } }
+@keyframes ripple-fade { to { opacity: 0; } }

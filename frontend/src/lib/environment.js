@@ -1,4 +1,4 @@
-import { ref, watch, onMounted, onUnmounted } from 'vue';
+import { ref, readonly, watch, onMounted, onUnmounted } from 'vue';
 
 /** 系统级"减少动效"偏好（PRD §6.7 降级条件 1），响应式 */
 const prefersReduced = ref(false);
@@ -15,6 +15,23 @@ export function watchReducedMotion() {
 
 export function prefersReducedMotion() {
   return prefersReduced.value;
+}
+
+/** 页面可见性（响应式）：后台标签页里 requestAnimationFrame 不出帧，过渡会停在半途 */
+const docHidden = ref(typeof document !== 'undefined' && document.hidden);
+let visBound = false;
+
+export function watchVisibility() {
+  if (typeof document === 'undefined' || visBound) return;
+  visBound = true;
+  document.addEventListener('visibilitychange', () => {
+    docHidden.value = document.hidden;
+  });
+}
+
+/** 页面不可见时跳过过渡：切换同步完成，回到前台不会停在「旧页已走、新页未到」的半途 */
+export function useDocHidden() {
+  return readonly(docHidden);
 }
 
 /**

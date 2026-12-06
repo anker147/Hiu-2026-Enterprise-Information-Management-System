@@ -13,11 +13,11 @@ body {
   overflow-x: hidden;
 }
 
-::selection { background: rgba(91, 140, 255, 0.35); }
+::selection { background: rgba(var(--accent-rgb), 0.35); }
 
 /* 焦点环（可访问性，PRD §6.1 原则 1） */
 :focus-visible {
-  outline: 2px solid rgba(91, 140, 255, 0.55);
+  outline: 2px solid rgba(var(--accent-rgb), 0.55);
   outline-offset: 2px;
   border-radius: 6px;
 }
@@ -79,6 +79,7 @@ body {
 /* 状态徽标（PRD §6.4 标签规范） */
 .badge {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 4px;
   padding: 2px 8px;
@@ -86,6 +87,8 @@ body {
   font-size: var(--fs-12);
   font-weight: 500;
   line-height: 1.6;
+  white-space: nowrap; /* 状态文案不折行、不被同行元素挤压 */
+  transition: background-color var(--dur-micro) var(--ease-standard), color var(--dur-micro) var(--ease-standard);
 }
 .badge.success { background: rgba(52, 211, 153, 0.15); color: var(--success); }
 .badge.warning { background: rgba(251, 191, 36, 0.15); color: var(--warning); }

@@ -18,11 +18,13 @@
 .glass-card.pad { padding: var(--card-pad); }
 .glass-card.pad-dense { padding: var(--card-pad-dense); }
 
-/* 悬浮：玻璃加亮 + 浮起（位移交给 tilt 指令/组件自行控制，避免双写 transform 冲突） */
+/* 悬浮：玻璃加亮 + 浮起 4px（PRD §6.4）。
+   开启 tilt 的卡片由指令写入行内 transform，行内样式优先级更高，不会与此处双写冲突 */
 .glass-card.hoverable:hover {
   background: var(--glass-bg-hover);
   border-color: rgba(255, 255, 255, 0.16);
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.42), var(--glass-highlight);
+  transform: translateY(-4px);
 }
 
 /* 流光高光：跟随指针（--mx/--my 由 v-tilt 写入） */
@@ -70,12 +72,21 @@
 .glass-btn.primary {
   background: var(--accent);
   border: none;
-  color: #0B0F1E;
+  color: var(--on-accent);
   font-weight: 600;
   box-shadow: 0 4px 20px rgba(var(--accent-rgb), 0.35);
 }
 .glass-btn.primary:hover {
   box-shadow: 0 6px 26px rgba(var(--accent-rgb), 0.5);
+}
+/* 按压：accent 外发光短暂增强（PRD §6.5 #4 液态按压感），位移见上方 .glass-btn:active */
+.glass-btn.primary:active {
+  box-shadow:
+    0 2px 28px rgba(var(--accent-rgb), 0.8),
+    0 0 0 4px rgba(var(--accent-rgb), 0.18);
+}
+.glass-btn.danger:active {
+  box-shadow: 0 2px 24px rgba(248, 113, 113, 0.55), 0 0 0 4px rgba(248, 113, 113, 0.14);
 }
 
 /* 玻璃输入框（PRD §6.4：聚焦 accent 描边 + 外发光） */
@@ -150,7 +161,7 @@
   75% { transform: translateX(4px); }
 }
 select.glass-input { cursor: pointer; }
-select.glass-input option { background: #131a32; color: var(--text-primary); }
+select.glass-input option { background: var(--panel-deep); color: var(--text-primary); }
 textarea.glass-input { resize: vertical; min-height: 84px; line-height: 1.6; }
 
 /* 勾选行（记住登录 / 置顶） */

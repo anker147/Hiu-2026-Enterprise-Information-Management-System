@@ -5,12 +5,19 @@ import { useAppStore } from '../stores/app';
 import { useToastStore } from '../stores/toast';
 import { useNoticeStore } from '../stores/notices';
 import { useApprovalStore } from '../stores/approvals';
+import { useTaskStore } from '../stores/tasks';
+import { useOrgStore } from '../stores/org';
 import { useLogStore } from '../stores/logs';
 import AppIcon from './AppIcon.vue';
 import MicroSwitch from './MicroSwitch.vue';
+import UserAvatar from './UserAvatar.vue';
+import GlobalSearch from './GlobalSearch.vue';
+import ThemePanel from './ThemePanel.vue';
+import { relativeStamp } from '../lib/format';
+import { useDocHidden } from '../lib/environment';
 
 /**
- * 顶部栏（PRD §6.3）：面包屑 · 通知铃铛 · 特效开关 · 用户头像
+ * 顶部栏（PRD §6.3）：面包屑 · 全局搜索 · 通知铃铛 · 特效开关 · 个性化配色 · 用户头像
  */
 const route = useRoute();
 const router = useRouter();
@@ -18,19 +25,26 @@ const store = useAppStore();
 const toast = useToastStore();
 const notices = useNoticeStore();
 const approvals = useApprovalStore();
+const tasks = useTaskStore();
+const org = useOrgStore();
 
 const crumb = computed(() => `首页 / ${route.meta?.title ?? ''}`);
-const initial = computed(() => (store.user?.name || '?').slice(0, 1));
+const docHidden = useDocHidden();
+const themeDlg = ref(null); // 个性化（系统调色板）面板
+const myAvatar = computed(() => org.employees.find((e) => e.id === store.user?.id)?.avatar || '');
 
-/* ── 通知中心（PRD §4.6）：未读公告 + 我的申请审批结果；mock 由 store 派生，接 API 后换 30s 轮询 ── */
+/* ── 通知中心（PRD §4.6）：未读公告 + 审批结果 + 任务指派 / 完成；mock 由 store 派生，接 API 后换 30s 轮询 ── */
 const panelOpen = ref(false);
 const panelEl = ref(null);
 const bellEl = ref(null);
 const panelPos = ref({ top: 0, right: 0 });
 
 const approvalNotices = computed(() => approvals.unseen(store.user));
+const taskNotices = computed(() => tasks.noticesFor(store.user));
 const unreadNotices = computed(() => notices.items.filter((n) => n.unread));
-const unreadCount = computed(() => unreadNotices.value.length + approvalNotices.value.length);
+const unreadCount = computed(
+  () => unreadNotices.value.length + approvalNotices.value.length + taskNotices.value.length,
+);
 
 function togglePanel() {
   if (!panelOpen.value) {
@@ -45,6 +59,8 @@ function closePanel() {
 function readAll() {
   notices.markAllRead();
   approvals.markSeen(approvalNotices.value.map((a) => a.id));
+  tasks.markSeen(store.user, 'assigned');
+  tasks.markSeen(store.user, 'done');
 }
 function openApproval(a) {
   approvals.markSeen([a.id]);
@@ -54,7 +70,13 @@ function openApproval(a) {
 function openNotice(n) {
   notices.markRead(n.id);
   closePanel();
-  router.push('/notices');
+  router.push({ path: '/notices', query: { open: n.id } });
+}
+/** 任务通知：指派 → 我的任务里打开详情；完成 → 发布人视角打开详情 */
+function openTask(n) {
+  tasks.markSeen(store.user, n.kind, [n.task.id]);
+  closePanel();
+  router.push({ path: '/tasks', query: { open: n.task.id, ...(n.kind === 'done' ? { tab: 'all' } : {}) } });
 }
 function onDocPointer(e) {
   if (!panelOpen.value) return;
@@ -78,13 +100,13 @@ function onLogout() {
 
 <template>
   <header class="topbar glass-card pad-dense">
-    <div class="crumb text-tertiary">{{ crumb }}</div>
+    <!-- 面包屑随路由淡切（160ms，不做位移）；后台标签页不出帧时直接替换 -->
+    <Transition name="crumb" mode="out-in" :css="!docHidden">
+      <span :key="crumb" class="crumb text-tertiary">{{ crumb }}</span>
+    </Transition>
 
     <div class="actions">
-      <div class="search">
-        <AppIcon name="search" :size="15" />
-        <input class="search-input" placeholder="全局搜索（P2）" disabled aria-label="全局搜索" />
-      </div>
+      <GlobalSearch />
 
       <div class="fx-ctl">
         <AppIcon name="sparkles" :size="15" class="fx-icon" :class="{ on: store.fxOn }" />
@@ -94,6 +116,17 @@ function onLogout() {
           @update:model-value="onFx"
         />
       </div>
+
+      <!-- 个性化：配色预设 / 自定义强调色 / 玻璃浓度 / 圆角 -->
+      <button
+        class="icon-btn"
+        aria-label="个性化配色"
+        title="个性化：配色预设与自定义"
+        @click="themeDlg.open()"
+      >
+        <AppIcon name="palette" :size="17" />
+      </button>
+      <ThemePanel ref="themeDlg" />
 
       <button
         ref="bellEl"
@@ -106,7 +139,7 @@ function onLogout() {
         <span v-if="unreadCount" class="dot" aria-hidden="true"></span>
       </button>
       <button class="avatar" :aria-label="`${store.user?.name} 的个人中心`" @click="router.push('/me')">
-        {{ initial }}
+        <UserAvatar :src="myAvatar" :name="store.user?.name" :size="34" />
       </button>
 
       <button class="icon-btn" aria-label="退出登录" @click="onLogout">
@@ -150,6 +183,27 @@ function onLogout() {
             </span>
           </li>
           <li
+            v-for="n in taskNotices"
+            :key="'t' + n.kind + n.task.id"
+            class="np-item"
+            role="button"
+            tabindex="0"
+            @click="openTask(n)"
+            @keydown.enter="openTask(n)"
+          >
+            <span class="np-ic task" :class="{ done: n.kind === 'done' }">
+              <AppIcon :name="n.kind === 'done' ? 'checkin' : 'tasks'" :size="14" />
+            </span>
+            <span class="np-main">
+              <span class="np-text">
+                {{ n.kind === 'assigned' ? `${n.task.publisher} 指派给你任务「${n.task.title}」` : `${n.task.assignee} 已完成任务「${n.task.title}」` }}
+              </span>
+              <span class="np-sub num">
+                {{ n.kind === 'assigned' ? `截止 ${n.task.due}` : n.task.lastReportAt ? relativeStamp(n.task.lastReportAt) : '刚刚' }}
+              </span>
+            </span>
+          </li>
+          <li
             v-for="n in unreadNotices"
             :key="'n' + n.id"
             class="np-item"
@@ -178,8 +232,8 @@ function onLogout() {
 .topbar {
   position: fixed;
   top: 8px;
-  left: calc(var(--dock-w) + 24px);
-  right: var(--main-pad);
+  left: calc(var(--main-left) + 12px);
+  right: var(--main-right);
   z-index: 20;
   height: var(--topbar-h);
   display: flex;
@@ -188,31 +242,10 @@ function onLogout() {
   padding: 0 var(--sp-4);
 }
 .crumb { font-size: var(--fs-13); }
+.crumb-enter-active, .crumb-leave-active { transition: opacity 160ms var(--ease-standard); }
+.crumb-enter-from, .crumb-leave-to { opacity: 0; }
 
 .actions { display: flex; align-items: center; gap: 10px; }
-
-.search {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 220px;
-  height: 34px;
-  padding: 0 12px;
-  border-radius: var(--radius-input);
-  border: 1px solid var(--glass-border);
-  background: rgba(255, 255, 255, 0.04);
-  color: var(--text-tertiary);
-}
-.search-input {
-  border: none;
-  background: none;
-  outline: none;
-  color: var(--text-primary);
-  font-size: var(--fs-13);
-  width: 100%;
-  font-family: inherit;
-}
-.search-input::placeholder { color: var(--text-tertiary); }
 
 .icon-btn {
   position: relative;
@@ -275,14 +308,14 @@ function onLogout() {
 }
 
 .avatar {
+  display: grid;
+  place-items: center;
   width: 34px;
   height: 34px;
-  border-radius: 50%;
+  padding: 0;
   border: none;
-  background: var(--accent);
-  color: #0B0F1E;
-  font-weight: 700;
-  font-size: var(--fs-14);
+  border-radius: 50%;
+  background: none;
   cursor: pointer;
   box-shadow: 0 2px 12px rgba(var(--accent-rgb), 0.4);
 }
@@ -347,6 +380,8 @@ function onLogout() {
 }
 .np-ic.reject { color: var(--danger); background: rgba(248, 113, 113, 0.14); }
 .np-ic.notice { color: var(--accent-to); background: rgba(var(--accent-rgb), 0.16); }
+.np-ic.task { color: var(--warning); background: rgba(251, 191, 36, 0.14); }
+.np-ic.task.done { color: var(--accent-to); background: rgba(var(--accent-rgb), 0.16); }
 .np-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .np-text {
   font-size: var(--fs-13);

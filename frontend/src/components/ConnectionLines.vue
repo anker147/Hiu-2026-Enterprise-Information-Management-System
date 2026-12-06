@@ -96,7 +96,7 @@ onUnmounted(() => {
 }
 .conn-base {
   fill: none;
-  stroke: rgba(122, 168, 255, 0.34);
+  stroke: rgba(var(--accent-line), 0.34);
   stroke-width: 1.5;
   stroke-dasharray: 6 10;
   animation: conn-flow 2.8s linear infinite;
@@ -106,19 +106,19 @@ onUnmounted(() => {
 }
 .conn-pulse {
   fill: none;
-  stroke: rgba(140, 205, 255, 0.9);
+  stroke: rgba(var(--accent-line-hi), 0.9);
   stroke-width: 1.5;
   stroke-linecap: round;
   stroke-dasharray: 4 26;
   opacity: 0.75;
-  filter: drop-shadow(0 0 4px rgba(91, 140, 255, 0.9));
+  filter: drop-shadow(0 0 4px rgba(var(--accent-rgb), 0.9));
   animation: conn-pulse 3.6s linear infinite;
 }
 @keyframes conn-pulse {
   to { stroke-dashoffset: -60; }
 }
 .conn-dot {
-  fill: rgba(140, 205, 255, 0.55);
+  fill: rgba(var(--accent-line-hi), 0.55);
   animation: dot-breath 3.6s ease-in-out infinite;
 }
 @keyframes dot-breath {

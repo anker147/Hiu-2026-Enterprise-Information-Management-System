@@ -61,7 +61,7 @@ function spawnRipple(e) {
   border-top-color: currentColor;
   animation: spin 700ms linear infinite;
 }
-.primary .spinner { border-color: rgba(11, 15, 30, 0.25); border-top-color: #0B0F1E; }
+.primary .spinner { border-color: rgba(var(--on-accent-rgb), 0.25); border-top-color: var(--on-accent); }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* 点击涟漪：从点击点扩散淡出 */

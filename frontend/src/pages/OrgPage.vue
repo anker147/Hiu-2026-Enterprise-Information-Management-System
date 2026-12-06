@@ -2,6 +2,7 @@
 import { ref, computed } from 'vue';
 import { storeToRefs } from 'pinia';
 import GlassCard from '../components/GlassCard.vue';
+import PaneSwitch from '../components/PaneSwitch.vue';
 import GlassButton from '../components/GlassButton.vue';
 import AppIcon from '../components/AppIcon.vue';
 import DeptDialog from '../components/DeptDialog.vue';
@@ -110,107 +111,112 @@ function toggleGroup(key) {
 
     <!-- 上下两大区域：上方视图区（卡片 / 表格 / 架构树）+ 下方共用详情面板 -->
     <div class="org-body">
-      <!-- 上方区域 · 架构树（课程参考 §3.4：公司 → 部门 → 成员，点击部门节点联动下方详情） -->
-      <GlassCard v-if="view === 'tree'" class="tree-card" :hoverable="false">
-        <ul class="tree">
-          <li>
-            <div class="tree-node root">
-              <span class="tree-mark"><AppIcon name="building" :size="16" /></span>
-              <span class="tree-name">Hiu EIMS</span>
-              <span class="badge accent num">{{ totalEmp }} 人 · {{ list.length }} 个部门</span>
-            </div>
-            <ul class="tree-groups">
-              <li v-for="g in tree" :key="g.key">
-                <div class="tree-node dept" :class="{ active: selectedId === g.id, virtual: g.virtual }">
-                  <button
-                    type="button"
-                    class="tree-tw"
-                    :aria-expanded="!collapsed.has(g.key)"
-                    :aria-label="`${collapsed.has(g.key) ? '展开' : '收起'}${g.name}`"
-                    @click="toggleGroup(g.key)"
-                  >
-                    <AppIcon name="chevron" :size="13" />
-                  </button>
-                  <button type="button" class="tree-label" :disabled="g.virtual" @click="g.id != null && selectDept(g)">
-                    <span class="tree-name">{{ g.name }}</span>
-                    <span v-if="g.virtual" class="badge neutral">未建档</span>
-                    <span v-if="g.leader" class="text-tertiary tree-leader">负责人 {{ g.leader }}</span>
-                    <span class="badge num tree-count">{{ g.members.length }} 人</span>
-                  </button>
-                </div>
-                <ul v-if="!collapsed.has(g.key)" class="tree-members">
-                  <li v-for="e in g.members" :key="e.id" class="tree-member">
-                    <span class="tree-avatar">{{ e.name.slice(0, 1) }}</span>
-                    <span class="tree-emp">{{ e.name }}</span>
-                    <span class="text-tertiary tree-pos">{{ e.position }}</span>
-                    <span class="tree-state" :class="{ trial: e.state === '试用期', off: e.state === '离职' }">{{ e.state }}</span>
-                  </li>
-                  <li v-if="!g.members.length" class="tree-empty text-tertiary">暂无成员</li>
-                </ul>
-              </li>
-            </ul>
-          </li>
-        </ul>
-      </GlassCard>
-
-      <!-- 上方区域 · 卡片视图 -->
-      <div v-if="view === 'cards'" class="dept-grid">
-        <GlassCard
-          v-for="(d, i) in list"
-          :key="d.id"
-          class="dept-card"
-          :class="{ 'is-active': selectedId === d.id }"
-          tilt
-          :delay="i * 40"
-          @click="selectDept(d)"
-        >
-          <div class="dept-top">
-            <span class="dept-mark"><AppIcon name="building" :size="18" /></span>
-            <div>
-              <h2 class="dept-name">{{ d.name }}</h2>
-              <p class="text-tertiary dept-pos">{{ d.location }}</p>
-            </div>
-            <span class="badge accent num dept-count">{{ d.count }} 人</span>
-          </div>
-          <p class="dept-duty text-secondary">{{ d.duty }}</p>
-          <div class="dept-foot">
-            <span class="text-tertiary dept-meta">负责人 {{ d.leader }} · 在册 {{ leaderCount(d) }}</span>
-            <span v-if="canManage" class="dept-ops">
-              <button class="op-btn" aria-label="编辑" @click.stop="editDept(d)"><AppIcon name="logs" :size="13" /></button>
-              <button class="op-btn danger" aria-label="删除" @click.stop="removeDept(d)"><AppIcon name="logout" :size="13" /></button>
-            </span>
-          </div>
+      <!-- 视图切换：新面板沿行进方向弹入（components/PaneSwitch.vue） -->
+      <PaneSwitch :active="view" :order="['tree', 'cards', 'table']">
+        <div :key="view" class="pane-stack">
+        <!-- 上方区域 · 架构树（课程参考 §3.4：公司 → 部门 → 成员，点击部门节点联动下方详情） -->
+        <GlassCard v-if="view === 'tree'" class="tree-card" :hoverable="false">
+          <ul class="tree">
+            <li>
+              <div class="tree-node root">
+                <span class="tree-mark"><AppIcon name="building" :size="16" /></span>
+                <span class="tree-name">Hiu EIMS</span>
+                <span class="badge accent num">{{ totalEmp }} 人 · {{ list.length }} 个部门</span>
+              </div>
+              <ul class="tree-groups">
+                <li v-for="g in tree" :key="g.key">
+                  <div class="tree-node dept" :class="{ active: selectedId === g.id, virtual: g.virtual }">
+                    <button
+                      type="button"
+                      class="tree-tw"
+                      :aria-expanded="!collapsed.has(g.key)"
+                      :aria-label="`${collapsed.has(g.key) ? '展开' : '收起'}${g.name}`"
+                      @click="toggleGroup(g.key)"
+                    >
+                      <AppIcon name="chevron" :size="13" />
+                    </button>
+                    <button type="button" class="tree-label" :disabled="g.virtual" @click="g.id != null && selectDept(g)">
+                      <span class="tree-name">{{ g.name }}</span>
+                      <span v-if="g.virtual" class="badge neutral">未建档</span>
+                      <span v-if="g.leader" class="text-tertiary tree-leader">负责人 {{ g.leader }}</span>
+                      <span class="badge num tree-count">{{ g.members.length }} 人</span>
+                    </button>
+                  </div>
+                  <ul v-if="!collapsed.has(g.key)" class="tree-members">
+                    <li v-for="e in g.members" :key="e.id" class="tree-member">
+                      <span class="tree-avatar">{{ e.name.slice(0, 1) }}</span>
+                      <span class="tree-emp">{{ e.name }}</span>
+                      <span class="text-tertiary tree-pos">{{ e.position }}</span>
+                      <span class="tree-state" :class="{ trial: e.state === '试用期', off: e.state === '离职' }">{{ e.state }}</span>
+                    </li>
+                    <li v-if="!g.members.length" class="tree-empty text-tertiary">暂无成员</li>
+                  </ul>
+                </li>
+              </ul>
+            </li>
+          </ul>
         </GlassCard>
-      </div>
 
-      <!-- 上方区域 · 表格视图（行可点击，与卡片视图共用选中状态） -->
-      <GlassCard v-else-if="view === 'table'" class="table-card" :hoverable="false">
-        <table class="g-table">
-          <thead>
-            <tr><th>部门</th><th>位置</th><th>职责</th><th>负责人</th><th class="num">人数</th><th></th></tr>
-          </thead>
-          <tbody>
-            <tr
-              v-for="d in list"
-              :key="d.id"
-              :class="{ 'is-selected': selectedId === d.id }"
-              @click="selectDept(d)"
-            >
-              <td class="td-strong">{{ d.name }}</td>
-              <td class="text-secondary">{{ d.location }}</td>
-              <td class="text-secondary td-duty">{{ d.duty }}</td>
-              <td class="text-secondary">{{ d.leader }}</td>
-              <td class="num td-strong">{{ d.count }}</td>
-              <td class="td-ops">
-                <template v-if="canManage">
-                  <button class="op-btn" aria-label="编辑" @click.stop="editDept(d)"><AppIcon name="logs" :size="13" /></button>
-                  <button class="op-btn danger" aria-label="删除" @click.stop="removeDept(d)"><AppIcon name="logout" :size="13" /></button>
-                </template>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </GlassCard>
+        <!-- 上方区域 · 卡片视图 -->
+        <div v-if="view === 'cards'" class="dept-grid">
+          <GlassCard
+            v-for="(d, i) in list"
+            :key="d.id"
+            class="dept-card"
+            :class="{ 'is-active': selectedId === d.id }"
+            tilt
+            :delay="i * 40"
+            @click="selectDept(d)"
+          >
+            <div class="dept-top">
+              <span class="dept-mark"><AppIcon name="building" :size="18" /></span>
+              <div>
+                <h2 class="dept-name">{{ d.name }}</h2>
+                <p class="text-tertiary dept-pos">{{ d.location }}</p>
+              </div>
+              <span class="badge accent num dept-count">{{ d.count }} 人</span>
+            </div>
+            <p class="dept-duty text-secondary">{{ d.duty }}</p>
+            <div class="dept-foot">
+              <span class="text-tertiary dept-meta">负责人 {{ d.leader }} · 在册 {{ leaderCount(d) }}</span>
+              <span v-if="canManage" class="dept-ops">
+                <button class="op-btn" aria-label="编辑" @click.stop="editDept(d)"><AppIcon name="logs" :size="13" /></button>
+                <button class="op-btn danger" aria-label="删除" @click.stop="removeDept(d)"><AppIcon name="logout" :size="13" /></button>
+              </span>
+            </div>
+          </GlassCard>
+        </div>
+
+        <!-- 上方区域 · 表格视图（行可点击，与卡片视图共用选中状态） -->
+        <GlassCard v-else-if="view === 'table'" class="table-card" :hoverable="false">
+          <table class="g-table">
+            <thead>
+              <tr><th>部门</th><th>位置</th><th>职责</th><th>负责人</th><th class="num">人数</th><th></th></tr>
+            </thead>
+            <tbody>
+              <tr
+                v-for="d in list"
+                :key="d.id"
+                :class="{ 'is-selected': selectedId === d.id }"
+                @click="selectDept(d)"
+              >
+                <td class="td-strong">{{ d.name }}</td>
+                <td class="text-secondary">{{ d.location }}</td>
+                <td class="text-secondary td-duty">{{ d.duty }}</td>
+                <td class="text-secondary">{{ d.leader }}</td>
+                <td class="num td-strong">{{ d.count }}</td>
+                <td class="td-ops">
+                  <template v-if="canManage">
+                    <button class="op-btn" aria-label="编辑" @click.stop="editDept(d)"><AppIcon name="logs" :size="13" /></button>
+                    <button class="op-btn danger" aria-label="删除" @click.stop="removeDept(d)"><AppIcon name="logout" :size="13" /></button>
+                  </template>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </GlassCard>
+        </div>
+      </PaneSwitch>
 
       <!-- 下方区域 · 选中部门详情（两种视图共用，切换视图保持同步） -->
       <GlassCard v-if="currentDept" class="detail-panel" :hoverable="false">
@@ -283,7 +289,7 @@ function toggleGroup(key) {
   font-weight: 800;
   line-height: 1.25;
   letter-spacing: 0.6px;
-  background: linear-gradient(100deg, #FFFFFF 0%, #C9DFFF 48%, #7FB0FF 100%);
+  background: linear-gradient(100deg, #FFFFFF 0%, var(--accent-tint) 48%, var(--accent-soft-3) 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -314,7 +320,7 @@ function toggleGroup(key) {
   background: linear-gradient(
     150deg,
     rgba(var(--accent-rgb), 0.16) 0%,
-    rgba(56, 189, 248, 0.06) 55%,
+    rgba(var(--accent-to-rgb), 0.06) 55%,
     rgba(255, 255, 255, 0.03) 100%
   );
   border-color: rgba(var(--accent-rgb), 0.20);
@@ -323,7 +329,7 @@ function toggleGroup(key) {
   background: linear-gradient(
     150deg,
     rgba(var(--accent-rgb), 0.24) 0%,
-    rgba(56, 189, 248, 0.11) 55%,
+    rgba(var(--accent-to-rgb), 0.11) 55%,
     rgba(255, 255, 255, 0.05) 100%
   );
   border-color: rgba(var(--accent-rgb), 0.38);
@@ -399,8 +405,8 @@ function toggleGroup(key) {
   padding: var(--sp-5) var(--sp-6) var(--sp-6) !important;
   background: linear-gradient(
     155deg,
-    rgba(91, 140, 255, 0.10) 0%,
-    rgba(56, 189, 248, 0.04) 45%,
+    rgba(var(--accent-rgb), 0.10) 0%,
+    rgba(var(--accent-to-rgb), 0.04) 45%,
     rgba(255, 255, 255, 0.045) 100%
   );
 }
@@ -472,7 +478,7 @@ function toggleGroup(key) {
   width: 30px; height: 30px;
   border-radius: 50%;
   background: linear-gradient(135deg, var(--accent-from), var(--accent-to));
-  color: #0B0F1E;
+  color: var(--on-accent);
   font-size: var(--fs-12);
   font-weight: 700;
 }

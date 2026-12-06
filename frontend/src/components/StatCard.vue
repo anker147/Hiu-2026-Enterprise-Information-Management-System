@@ -21,13 +21,20 @@ const props = defineProps({
 
 const shown = useCountUp(toRef(props, 'value'));
 const trendSign = computed(() => (props.trend === 'up' ? '↑' : props.trend === 'down' ? '↓' : '·'));
+// eyebrow 形如「ORG / 组织」：拆成代码 + 中文两段，窄卡里只留代码（见下方容器查询）
+const eyebrowParts = computed(() => {
+  const [code, cn] = (props.eyebrow || props.label).split(' / ');
+  return { code, cn: cn || '' };
+});
 </script>
 
 <template>
   <FluidCard :color-a="colorA" :color-b="colorB" :color-c="colorC" :variant="variant">
     <div class="stat">
-      <p class="eyebrow">{{ eyebrow || label }}</p>
-      <h2 class="title">{{ label }}</h2>
+      <div class="stat-head">
+        <p class="eyebrow"><span class="eyebrow-code">{{ eyebrowParts.code }}</span><span v-if="eyebrowParts.cn" class="eyebrow-cn"> / {{ eyebrowParts.cn }}</span></p>
+        <h2 class="title">{{ label }}</h2>
+      </div>
       <div class="value-row">
         <span class="value num">{{ shown }}</span>
       </div>
@@ -40,10 +47,21 @@ const trendSign = computed(() => (props.trend === 'up' ? '↑' : props.trend ===
 </template>
 
 <style scoped>
+/* 三组（头部 / 大数字 / 变化行）上下分布：卡片只有 112px 时与紧凑排布一致，
+   卡片随条带变高时（大屏）多余的高度分给组间，不会全堆在底部 */
 .stat {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
+  justify-content: space-between;
+  width: 100%; /* 下方开了 inline-size 容器查询，内容区的宽度不能再由内容撑出，必须显式占满 */
   min-height: 112px;
+  container-type: inline-size; /* 窄卡判定用：按内容区实际宽度决定 eyebrow 是否显示中文段 */
+}
+.stat-head { flex: none; }
+/* 内容区不足 120px 宽（工作台条带里的紧凑统计卡）：只显示代码，避免截成「APPROVAL / …」 */
+@container (max-width: 119px) {
+  .eyebrow-cn { display: none; }
 }
 .eyebrow {
   margin: 0 0 3px;

@@ -4,12 +4,15 @@ import { DEMO_PASSWORD } from '../mock/data';
 import { hashSecret } from '../lib/hash';
 import { useLogStore } from './logs';
 import { useOrgStore } from './org';
+import { useToastStore } from './toast';
 
 const FX_KEY = 'eims.effects';
 const SESSION_KEY = 'eims.session.v1';
 const LOCK_KEY = 'eims.login.lock.v1';
 const MAX_FAILS = 5;
 const LOCK_MS = 10 * 60 * 1000;
+/** 会话默认 12h 过期（PRD §2 技术选型）；mock 阶段按登录时间在前端判断，接 API 后由服务端会话决定 */
+const SESSION_MS = 12 * 60 * 60 * 1000;
 
 /** 会话恢复：localStorage = 勾选「记住登录状态」；sessionStorage = 仅当前标签页（刷新不掉线） */
 function readSession() {
@@ -55,6 +58,7 @@ const sessionOf = (emp) => ({
   deptName: emp.dept,
   position: emp.position,
   username: emp.username,
+  mustChangePwd: !!emp.mustChangePwd, // 首次登录强制改密（PRD §4.1）
 });
 
 /**
@@ -129,7 +133,7 @@ export const useAppStore = defineStore('app', {
       }
       delete locks[name];
       writeLocks(locks);
-      this.user = sessionOf(emp);
+      this.user = { ...sessionOf(emp), loginAt: Date.now() };
       saveSession(this.user, remember);
       logs.write('auth', `${emp.name} 登录成功`, this.user);
       return { ok: true, user: this.user };
@@ -137,13 +141,20 @@ export const useAppStore = defineStore('app', {
     /** 路由前与会话对账：角色调整即时生效；账号停用或离职则强制下线 */
     ensureSession() {
       if (!this.user) return;
+      // 会话过期：清掉会话并提示，随后路由守卫会把用户送回登录页
+      if (this.user.loginAt && Date.now() - this.user.loginAt > SESSION_MS) {
+        this.user = null;
+        clearSession();
+        useToastStore().info('登录已过期，请重新登录');
+        return;
+      }
       const emp = useOrgStore().employees.find((e) => e.id === this.user.id);
       if (!emp || emp.accountState === 'disabled' || emp.state === '离职') {
         this.user = null;
         clearSession();
         return;
       }
-      const fresh = sessionOf(emp);
+      const fresh = { ...sessionOf(emp), loginAt: this.user.loginAt };
       if (JSON.stringify(fresh) !== JSON.stringify(this.user)) {
         let remember = false;
         try {

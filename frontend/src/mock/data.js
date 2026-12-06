@@ -16,7 +16,7 @@ export const DEMO_PASSWORD = 'admin123';
 
 /** state：在职 / 试用期 / 离职（离职为软删除，账号随之停用）；列表永不展示密码字段（PRD 禁令） */
 export const employees = [
-  { id: 1, name: '于航', role: 'admin', roleLabel: '管理员', dept: '管理部', position: '系统管理员', state: '在职', hired: '2024-03-11', username: 'admin', phone: '13800136621', email: 'yu.hang@hiu-eims.cn' },
+  { id: 1, name: '于航', role: 'admin', roleLabel: '管理员', dept: '管理部', position: '系统管理员', state: '在职', hired: '2024-03-11', username: 'admin', phone: '13800136621', email: 'yu.hang@hiu-eims.cn', mustChangePwd: true }, // mustChangePwd：内置账号首次登录强制改密（PRD §4.1）
   { id: 2, name: '林岸', role: 'manager', roleLabel: '部门经理', dept: '技术部', position: '研发经理', state: '在职', hired: '2023-06-05', username: 'manager', phone: '13902108834', email: 'lin.an@hiu-eims.cn' },
   { id: 3, name: '陈拓', role: 'manager', roleLabel: '部门经理', dept: '市场部', position: '市场经理', state: '在职', hired: '2023-08-14', username: 'chentuo', phone: '13701559027', email: 'chen.tuo@hiu-eims.cn' },
   { id: 4, name: '苏禾', role: 'hr', roleLabel: '人力', dept: '人力资源', position: 'HRBP', state: '在职', hired: '2024-01-08', username: 'hr', phone: '13601883210', email: 'su.he@hiu-eims.cn' },
@@ -32,15 +32,22 @@ export const employees = [
 ];
 
 export const tasks = [
-  { id: 1, title: '完成人员模块接口联调', assignee: '于航', dept: '管理部', publisher: '林岸', start: '11-24', due: '11-30', progress: 80, status: '进行中' },
-  { id: 2, title: '资料库上传安全评审', assignee: '于航', dept: '管理部', publisher: '林岸', start: '11-26', due: '12-02', progress: 45, status: '进行中' },
-  { id: 3, title: '玻璃组件库走查（对照 PRD tokens）', assignee: '于航', dept: '管理部', publisher: '于航', start: '11-25', due: '12-03', progress: 60, status: '进行中' },
-  { id: 4, title: '审批流状态机测试用例', assignee: '于航', dept: '管理部', publisher: '苏禾', start: '11-20', due: '11-28', progress: 100, status: '已完成' },
-  { id: 5, title: '粒子场性能基线测试', assignee: '于航', dept: '管理部', publisher: '林岸', start: '11-28', due: '12-05', progress: 20, status: '进行中' },
-  { id: 6, title: '11 月市场活动复盘报告', assignee: '白棠', dept: '市场部', publisher: '陈拓', start: '11-22', due: '11-29', progress: 70, status: '进行中' },
-  { id: 7, title: '考勤模块数据库设计终稿', assignee: '江离', dept: '技术部', publisher: '林岸', start: '11-18', due: '11-26', progress: 100, status: '已完成' },
-  { id: 8, title: '年底预算表初稿汇总', assignee: '云岫', dept: '财务部', publisher: '顾晚', start: '11-15', due: '11-25', progress: 55, status: '已逾期' },
-  { id: 9, title: '春季校招宣讲排期', assignee: '裴照', dept: '人力资源', publisher: '苏禾', start: '11-27', due: '12-08', progress: 10, status: '进行中' },
+  { id: 1, title: '完成人员模块接口联调', assignee: '于航', dept: '管理部', publisher: '林岸', start: '11-24', due: '11-30', content: '对接员工列表、详情与增改接口，联调通过后在测试报告登记。', progress: 80, status: '进行中' },
+  { id: 2, title: '资料库上传安全评审', assignee: '于航', dept: '管理部', publisher: '林岸', start: '11-26', due: '12-02', content: '核对类型白名单、魔数嗅探与下载鉴权端点，输出评审意见。', progress: 45, status: '进行中' },
+  { id: 3, title: '玻璃组件库走查（对照 PRD tokens）', assignee: '于航', dept: '管理部', publisher: '于航', start: '11-25', due: '12-03', content: '逐项核对 tokens 取值与玻璃配方，登记偏差项。', progress: 60, status: '进行中' },
+  { id: 4, title: '审批流状态机测试用例', assignee: '于航', dept: '管理部', publisher: '苏禾', start: '11-20', due: '11-28', content: '覆盖提交、撤回、通过、驳回与自审 403 五类用例。', progress: 100, status: '已完成' },
+  { id: 5, title: '粒子场性能基线测试', assignee: '于航', dept: '管理部', publisher: '林岸', start: '11-28', due: '12-05', content: '核显环境下测量仪表盘滚动帧率，低于 55fps 需给出降级建议。', progress: 20, status: '进行中' },
+  { id: 6, title: '11 月市场活动复盘报告', assignee: '白棠', dept: '市场部', publisher: '陈拓', start: '11-22', due: '11-29', content: '汇总各渠道转化数据，输出复盘结论与下月计划。', progress: 70, status: '进行中' },
+  { id: 7, title: '考勤模块数据库设计终稿', assignee: '江离', dept: '技术部', publisher: '林岸', start: '11-18', due: '11-26', content: '确定 attendance 表字段与唯一约束，提交评审。', progress: 100, status: '已完成' },
+  { id: 8, title: '年底预算表初稿汇总', assignee: '云岫', dept: '财务部', publisher: '顾晚', start: '11-15', due: '11-25', content: '按部门汇总 2027 年预算初稿，标注异常项。', progress: 55, status: '已逾期' },
+  { id: 9, title: '春季校招宣讲排期', assignee: '裴照', dept: '技术部', publisher: '苏禾', start: '11-27', due: '12-08', content: '确认 8 所目标院校的宣讲时间与场地。', progress: 10, status: '进行中' },
+  { id: 10, title: '签到日历组件开发', assignee: '陆遥', dept: '技术部', publisher: '林岸', start: '11-20', due: '12-03', content: '实现个人签到日历：按月切换、当日状态与迟到标记。', progress: 65, status: '进行中' },
+  { id: 11, title: '登录限速与锁定联调', assignee: '陆遥', dept: '技术部', publisher: '于航', start: '11-12', due: '11-24', content: '联调 429 限速与连续失败锁定 15 分钟的提示文案。', progress: 100, status: '已完成' },
+  { id: 12, title: '12 月直播课程排期', assignee: '白棠', dept: '市场部', publisher: '陈拓', start: '11-25', due: '12-04', content: '确认 4 场直播的讲师、主题与投放渠道。', progress: 40, status: '进行中' },
+  { id: 13, title: '新人试讲课件定稿', assignee: '白棠', dept: '市场部', publisher: '陈拓', start: '11-18', due: '11-26', content: '按课程模板完成 30 分钟试讲课件并内审。', progress: 100, status: '已完成' },
+  { id: 14, title: '熟悉代码规范与提交流程', assignee: '闻笛', dept: '技术部', publisher: '林岸', start: '11-23', due: '11-30', content: '阅读贡献指南，完成首次分支提交并由导师评审。', progress: 30, status: '进行中' },
+  { id: 15, title: '年度培训计划初稿', assignee: '苏禾', dept: '人力资源', publisher: '沈舟', start: '11-16', due: '11-27', content: '梳理各部门培训需求，形成明年培训计划初稿。', progress: 55, status: '已逾期' },
+  { id: 16, title: '12 月预算执行分析', assignee: '云岫', dept: '财务部', publisher: '顾晚', start: '11-24', due: '12-01', content: '对比预算与实际支出，标记偏差超过 10% 的科目。', progress: 20, status: '进行中' },
 ];
 
 export const approvals = {
@@ -64,7 +71,7 @@ export const NOTICE_TYPES = ['通知', '公告', '制度', '活动'];
 export const notices = [
   { id: 1, title: '关于 12 月团队建设活动报名的通知', content: '12 月团队建设定于 12 月 19 日（周五）下午举行，地点：园区北馆。请各部门于 12 月 5 日前完成报名接龙，交通由公司统一安排。', time: '今天 10:20', publisher: '沈舟', dept: '人力资源', type: '通知', pinned: false, unread: true },
   { id: 2, title: '系统 v1.2 功能更新说明：资料库上线', content: '本次更新上线资料库模块（含头像上传），单文件上限 20MB，支持 pdf/office/图片/压缩包等 15 类格式。上传与下载全程鉴权，请勿上传涉密文件。', time: '昨天 18:02', publisher: '于航', dept: '管理部', type: '公告', pinned: true, unread: true },
-  { id: 3, title: '本月考勤异常核对截止本周五', content: '请存在漏签的同事于本周五（12-04）前在考勤模块完成补卡确认，逾期将计入月度考勤汇总。', time: '11-25 09:30', publisher: '苏禾', dept: '人力资源', type: '通知', pinned: false, unread: false },
+  { id: 3, title: '本月考勤异常核对截止本周五', content: '请存在漏签的同事于本周五前在考勤模块核对并确认本月签到记录，逾期将计入月度考勤汇总。', time: '11-25 09:30', publisher: '苏禾', dept: '人力资源', type: '通知', pinned: false, unread: false },
   { id: 4, title: '关于 2026 年度员工体检安排的通知', content: '本年度员工体检定于 12 月 15 日至 12 月 18 日在园区体检中心进行，各部门按批次前往，体检当日无需空腹的项目以现场指引为准。', time: '11-22 11:40', publisher: '苏禾', dept: '人力资源', type: '通知', pinned: false, unread: false },
   { id: 5, title: '考勤与请假管理制度（2026 修订）', content: '工作日签到时段为 09:00–18:00；请假须提前在审批中心提交，病假需附医院证明；审批通过后由系统自动记入考勤汇总。', time: '11-18 15:00', publisher: '苏禾', dept: '人力资源', type: '制度', pinned: false, unread: false },
 ];
@@ -95,15 +102,15 @@ export const files = [
 ];
 
 export const logs = [
-  { id: 1, domain: 'auth', text: '管理员 登录成功', ip: '192.168.1.12', time: '今天 18:16' },
-  { id: 2, domain: 'org', text: '管理员 新建部门「财务部」', ip: '192.168.1.12', time: '今天 17:52' },
-  { id: 3, domain: 'task', text: '林岸 发布任务「粒子场性能基线测试」', ip: '192.168.1.31', time: '今天 16:08' },
-  { id: 4, domain: 'approval', text: '林岸 通过 白棠 的年假申请', ip: '192.168.1.31', time: '今天 15:34' },
-  { id: 5, domain: 'auth', text: '陆遥 登录失败（密码错误 ×3）', ip: '192.168.1.45', time: '今天 14:02' },
-  { id: 6, domain: 'system', text: '于航 上传文件「EIMS-需求规格说明书-v1.2.pdf」', ip: '192.168.1.12', time: '今天 09:41' },
-  { id: 7, domain: 'org', text: '管理员 将 裴照 调整至技术部', ip: '192.168.1.12', time: '昨天 17:26' },
-  { id: 8, domain: 'auth', text: '苏禾 登录成功', ip: '192.168.1.22', time: '昨天 09:05' },
-  { id: 9, domain: 'task', text: '陈拓 催办任务「11 月市场活动复盘报告」', ip: '192.168.1.28', time: '11-27 10:11' },
+  { id: 1, domain: 'auth', actor: '管理员', text: '管理员 登录成功', ip: '192.168.1.12', time: '今天 18:16' },
+  { id: 2, domain: 'org', actor: '管理员', text: '管理员 新建部门「财务部」', ip: '192.168.1.12', time: '今天 17:52' },
+  { id: 3, domain: 'task', actor: '林岸', text: '林岸 发布任务「粒子场性能基线测试」', ip: '192.168.1.31', time: '今天 16:08' },
+  { id: 4, domain: 'approval', actor: '林岸', text: '林岸 通过 白棠 的年假申请', ip: '192.168.1.31', time: '今天 15:34' },
+  { id: 5, domain: 'auth', actor: '陆遥', text: '陆遥 登录失败（密码错误 ×3）', ip: '192.168.1.45', time: '今天 14:02' },
+  { id: 6, domain: 'system', actor: '于航', text: '于航 上传文件「EIMS-需求规格说明书-v1.2.pdf」', ip: '192.168.1.12', time: '今天 09:41' },
+  { id: 7, domain: 'org', actor: '管理员', text: '管理员 将 裴照 调整至技术部', ip: '192.168.1.12', time: '昨天 17:26' },
+  { id: 8, domain: 'auth', actor: '苏禾', text: '苏禾 登录成功', ip: '192.168.1.22', time: '昨天 09:05' },
+  { id: 9, domain: 'task', actor: '陈拓', text: '陈拓 催办任务「11 月市场活动复盘报告」', ip: '192.168.1.28', time: '11-27 10:11' },
 ];
 
 /** 全息文件夹环（工作台 + 资料库共用） */

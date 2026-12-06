@@ -13,9 +13,12 @@
   --aurora-3: #F472B6;
 
   /* 色彩 · 玻璃面板 */
-  --glass-bg: rgba(255, 255, 255, 0.06);
-  --glass-bg-hover: rgba(255, 255, 255, 0.10);
-  --glass-border: rgba(255, 255, 255, 0.10);
+  /* 玻璃浓度 --glass-alpha 与圆角倍率 --radius-scale 由系统调色板（lib/theme.js）下发；
+     默认 1，计算结果与原字面量一致 */
+  --glass-alpha: 1;
+  --glass-bg: rgba(255, 255, 255, calc(0.06 * var(--glass-alpha)));
+  --glass-bg-hover: rgba(255, 255, 255, calc(0.10 * var(--glass-alpha)));
+  --glass-border: rgba(255, 255, 255, calc(0.10 * var(--glass-alpha)));
   --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.15);
   --glass-blur: blur(24px) saturate(160%);
   --glass-shadow: 0 8px 32px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.15);
@@ -30,16 +33,40 @@
   --accent-to: #38BDF8;
   --accent: linear-gradient(135deg, var(--accent-from), var(--accent-to));
   --accent-rgb: 91, 140, 255;
+  --accent-to-rgb: 56, 189, 248;
+  --accent-soft: #8DBBFF;          /* 强调色的浅一档：标签文字等 */
+  --accent-line: 122, 168, 255;    /* 关联线底色 */
+  --accent-line-hi: 140, 205, 255; /* 关联线脉冲与端点 */
+  --on-accent: #0B0F1E;            /* 强调色渐变上的文字 */
+  --on-accent-rgb: 11, 15, 30;
+  --panel-deep: #131A32;           /* 比基底略浅的深色：下拉选项等 */
+  /* 派生色阶：统计 / 个人中心 / 考勤页的深色面板与浅色文字沿用这一组；默认值 = 各页原来的字面量 */
+  --accent-2: #3688FF;
+  --accent-2-rgb: 54, 136, 255;
+  --accent-mid: #3E6FD8;
+  --accent-deep: #163D8A;
+  --accent-deep-rgb: 22, 61, 138;
+  --accent-deep-2-rgb: 32, 61, 128;
+  --accent-deep-3-rgb: 28, 55, 120;
+  --accent-deep-4-rgb: 25, 50, 110;
+  --ink-panel: #0D1B3D;
+  --ink-panel-rgb: 13, 27, 61;
+  --accent-tint: #C9DFFF;
+  --accent-tint-2: #D6E6FF;
+  --accent-soft-2: #8FBCFF;
+  --accent-soft-3: #7FB0FF;
+  --accent-soft-4: #6FA8FF;
   --success: #34D399;
   --warning: #FBBF24;
   --danger: #F87171;
 
-  /* 几何 · 圆角 */
-  --radius-card: 20px;
-  --radius-modal: 24px;
-  --radius-btn: 12px;
-  --radius-input: 12px;
-  --radius-tag: 8px;
+  /* 几何 · 圆角（乘以调色板的圆角倍率：利落 0.6 / 标准 1 / 圆润 1.4） */
+  --radius-scale: 1;
+  --radius-card: calc(20px * var(--radius-scale));
+  --radius-modal: calc(24px * var(--radius-scale));
+  --radius-btn: calc(12px * var(--radius-scale));
+  --radius-input: calc(12px * var(--radius-scale));
+  --radius-tag: calc(8px * var(--radius-scale));
 
   /* 几何 · 间距（8pt 网格） */
   --sp-1: 4px;
@@ -73,4 +100,11 @@
   --dock-w: 72px;
   --main-pad: 24px;
   --card-gap: 16px;
+  /* 主内容区上限与左右边距：宽屏时内容在 Dock 右侧的可用区域内居中，不再左对齐封顶；
+     窗口不够宽时退回贴边：顶栏左 84px = Dock + 12、右 24px，内容区左 84px、右 0（只留内边距），
+     两者的外框右边缘重合。--main-right 供顶栏定位，--main-inset-right 供内容区 */
+  --main-max: 1760px;
+  --main-left: max(calc(var(--dock-w) + 12px), calc((100vw - var(--main-max)) / 2));
+  --main-right: max(var(--main-pad), calc((100vw - var(--main-max)) / 2));
+  --main-inset-right: max(0px, calc((100vw - var(--main-max)) / 2));
 }

@@ -1,24 +1,43 @@
 <script setup>
-import { ref } from 'vue';
+import { ref, onBeforeUnmount } from 'vue';
 import AppIcon from './AppIcon.vue';
 
 /**
  * 玻璃弹窗（PRD §6.4）：原生 <dialog> 顶层渲染，不受 3D / 滤镜祖先影响，Esc 关闭。
  * 用法：const dlg = ref(null); dlg.value.open(); dlg.value.close()
+ * 进出场走 transition + @starting-style：scale(0.92) + blur 涌入，淡出收起（PRD §6.5 #8）
  */
-defineProps({
+const props = defineProps({
   title: { type: String, default: '' },
   width: { type: String, default: '480px' }, // CSS 宽度值，窄屏自动收敛到视口
+  closable: { type: Boolean, default: true }, // false：无 ×、Esc 无效（如首次登录强制改密）
 });
-const emit = defineEmits(['close']);
+const emit = defineEmits(['close', 'closed']);
 
+const EXIT_MS = 240; // 与退场过渡时长一致
 const el = ref(null);
+let closedTimer = 0;
+
 function open() {
-  if (el.value && !el.value.open) el.value.showModal();
+  if (el.value && !el.value.open) {
+    clearTimeout(closedTimer);
+    el.value.showModal();
+  }
 }
 function close() {
   if (el.value?.open) el.value.close();
 }
+/** Esc：不可关闭的弹窗拦截默认行为 */
+function onCancel(e) {
+  if (!props.closable) e.preventDefault();
+}
+/** close 随原生关闭立即触发；closed 在退场过渡结束后才触发——清空内容的弹窗应监听 closed，避免淡出时内容先消失 */
+function onClose() {
+  emit('close');
+  clearTimeout(closedTimer);
+  closedTimer = setTimeout(() => emit('closed'), EXIT_MS);
+}
+onBeforeUnmount(() => clearTimeout(closedTimer));
 defineExpose({ open, close });
 </script>
 
@@ -28,7 +47,8 @@ defineExpose({ open, close });
     class="glass-dialog"
     :style="{ '--dlg-w': width }"
     :aria-label="title"
-    @close="emit('close')"
+    @cancel="onCancel"
+    @close="onClose"
   >
     <header v-if="title || $slots.head" class="dlg-head">
       <slot name="head">
@@ -37,7 +57,7 @@ defineExpose({ open, close });
     </header>
     <div class="dlg-body"><slot /></div>
     <footer v-if="$slots.foot" class="dlg-foot"><slot name="foot" /></footer>
-    <button type="button" class="dlg-x" aria-label="关闭" @click="close">
+    <button v-if="closable" type="button" class="dlg-x" aria-label="关闭" @click="close">
       <AppIcon name="close" :size="16" />
     </button>
   </dialog>
@@ -57,20 +77,57 @@ defineExpose({ open, close });
   color: var(--text-primary);
   box-shadow: 0 32px 90px rgba(0, 0, 0, 0.6), var(--glass-highlight);
   overflow: hidden;
+  /* 排布属性写在基础态：关闭过渡的 200ms 里 display 仍是 flex，只挂在 [open] 上会在这瞬间退回横向排列 */
+  flex-direction: column;
+  opacity: 0;
+  transform: translateY(14px) scale(0.92);
+  filter: blur(6px);
+  transition:
+    opacity 200ms var(--ease-standard),
+    transform 200ms var(--ease-standard),
+    filter 200ms var(--ease-standard),
+    overlay 200ms allow-discrete,
+    display 200ms allow-discrete;
 }
 .glass-dialog[open] {
   display: flex;
-  flex-direction: column;
-  animation: dlg-in 300ms var(--ease-spring);
+  opacity: 1;
+  transform: none;
+  filter: none;
+  transition:
+    opacity var(--dur-page) var(--ease-standard),
+    transform 300ms var(--ease-spring),
+    filter var(--dur-page) var(--ease-standard),
+    overlay var(--dur-page) allow-discrete,
+    display var(--dur-page) allow-discrete;
 }
+@starting-style {
+  .glass-dialog[open] {
+    opacity: 0;
+    transform: translateY(14px) scale(0.92);
+    filter: blur(6px);
+  }
+}
+/* 遮罩：PRD §6.4 rgba(5,8,20,0.6) + blur(8px) */
 .glass-dialog::backdrop {
-  background: rgba(5, 8, 20, 0.62);
-  -webkit-backdrop-filter: blur(5px);
-  backdrop-filter: blur(5px);
+  background: rgba(5, 8, 20, 0.6);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  opacity: 0;
+  transition:
+    opacity 200ms var(--ease-standard),
+    overlay 200ms allow-discrete,
+    display 200ms allow-discrete;
 }
-@keyframes dlg-in {
-  from { opacity: 0; transform: translateY(14px) scale(0.96); }
-  to { opacity: 1; transform: none; }
+.glass-dialog[open]::backdrop {
+  opacity: 1;
+  transition:
+    opacity var(--dur-page) var(--ease-standard),
+    overlay var(--dur-page) allow-discrete,
+    display var(--dur-page) allow-discrete;
+}
+@starting-style {
+  .glass-dialog[open]::backdrop { opacity: 0; }
 }
 .dlg-head {
   display: flex;

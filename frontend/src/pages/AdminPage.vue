@@ -4,9 +4,11 @@ import { storeToRefs } from 'pinia';
 import GlassCard from '../components/GlassCard.vue';
 import GlassButton from '../components/GlassButton.vue';
 import Segmented from '../components/Segmented.vue';
+import PaneSwitch from '../components/PaneSwitch.vue';
 import AppIcon from '../components/AppIcon.vue';
 import MicroSwitch from '../components/MicroSwitch.vue';
 import ConfirmDialog from '../components/ConfirmDialog.vue';
+import EmptyState from '../components/EmptyState.vue';
 import { useToastStore } from '../stores/toast';
 import { useAppStore } from '../stores/app';
 import { useOrgStore } from '../stores/org';
@@ -15,6 +17,8 @@ import { useNoticeStore } from '../stores/notices';
 import { useTaskStore } from '../stores/tasks';
 import { useLogStore } from '../stores/logs';
 import { useLibraryStore } from '../stores/library';
+import { useAttendanceStore } from '../stores/attendance';
+import { useFileStore } from '../stores/files';
 import { ROLES, PERMISSIONS, DEFAULT_FOR_ALL, ROLE_LABELS, scopeOf, STATE_BADGE } from '../lib/permissions';
 
 /**
@@ -67,12 +71,21 @@ const confirmDlg = ref(null);
 async function askReset() {
   const ok = await confirmDlg.value.ask({
     title: '恢复示例数据',
-    text: '将员工、部门、申请、公告、任务、日志与自建文件夹全部恢复为初始示例数据，当前登录保持不变。确认恢复？',
+    text: '将员工、部门、申请、公告、任务、考勤、资料库、日志与自建文件夹全部恢复为初始示例数据，当前登录与账号密码保持不变。确认恢复？',
     confirmText: '恢复示例数据',
     danger: false,
   });
   if (!ok) return;
+  // 恢复后保留当前账号的口令与「须改密」状态：已改过密码的账号不会被再次强制改密
+  const current = store.user ? org.employees.find((e) => e.id === store.user.id) : null;
+  const cred = current ? { passwordHash: current.passwordHash, mustChangePwd: current.mustChangePwd } : null;
   org.reset();
+  if (cred) {
+    Object.assign(org.employees.find((e) => e.id === store.user.id) || {}, cred);
+    org.persist();
+  }
+  useAttendanceStore().reset();
+  useFileStore().reset();
   useApprovalStore().reset();
   useNoticeStore().reset();
   useTaskStore().reset();
@@ -111,113 +124,120 @@ const cell = (role, key) => CELL[scopeOf(role, key)] || { text: '—', cls: 'non
       ]"
     />
 
-    <!-- 账号管理：每个配了登录账号的员工一行 -->
-    <template v-if="tab === 'accounts'">
-      <div class="filter-bar">
-        <input v-model="keyword" class="filter-input" placeholder="搜索账号 / 姓名 / 部门" />
-      </div>
-      <GlassCard class="table-card" :hoverable="false">
-        <table class="g-table">
-          <thead>
-            <tr><th>账号</th><th>姓名</th><th>部门</th><th>岗位</th><th>角色</th><th>在职状态</th><th>账号启用</th></tr>
-          </thead>
-          <tbody>
-            <tr v-for="e in accounts" :key="e.id" :class="{ off: e.state === '离职' }">
-              <td class="num td-strong">{{ e.username }}</td>
-              <td>
-                <span class="emp-cell">
-                  <span class="avatar-dot" :style="avatarStyle(e)">{{ e.name.slice(0, 1) }}</span>
-                  <span class="td-strong">{{ e.name }}</span>
-                  <span v-if="isSelf(e)" class="badge accent">本人</span>
-                </span>
-              </td>
-              <td class="text-secondary">{{ e.dept }}</td>
-              <td class="text-secondary">{{ e.position }}</td>
-              <td>
-                <select
-                  class="glass-input role-select"
-                  :value="e.role"
-                  :disabled="locked(e)"
-                  :aria-label="`调整 ${e.name} 的角色`"
-                  @change="changeRole(e, $event)"
-                >
-                  <option v-for="r in ROLES" :key="r.key" :value="r.key">{{ r.label }}</option>
-                </select>
-              </td>
-              <td><span class="badge" :class="STATE_BADGE[e.state]">{{ e.state }}</span></td>
-              <td class="switch-cell">
-                <MicroSwitch
-                  :model-value="e.accountState !== 'disabled' && e.state !== '离职'"
-                  :disabled="locked(e)"
-                  :label="`${e.name} 的账号启用状态`"
-                  @update:model-value="toggleAccount(e, $event)"
-                />
-                <span class="text-tertiary sw-text">
-                  {{ e.state === '离职' ? '随离职停用' : e.accountState === 'disabled' ? '已停用' : '已启用' }}
-                </span>
-              </td>
-            </tr>
-            <tr v-if="!accounts.length">
-              <td colspan="7" class="text-tertiary empty-row">无匹配账号</td>
-            </tr>
-          </tbody>
-        </table>
-      </GlassCard>
-      <p class="foot-note text-tertiary">
-        停用后该账号再次访问即被强制下线；离职员工的账号随离职自动停用。演示账号统一密码 admin123。
-      </p>
-    </template>
-
-    <!-- 角色权限：7 角色卡片 + 权限基线矩阵 -->
-    <template v-else>
-      <div class="role-grid">
-        <GlassCard v-for="(r, i) in ROLES" :key="r.key" class="role-card" :hoverable="false" :delay="i * 35">
-          <div class="role-top">
-            <span class="role-mark">{{ r.label.slice(0, 1) }}</span>
-            <div class="role-who">
-              <h2 class="role-name">{{ r.label }}<span class="num role-key">{{ r.key }}</span></h2>
-              <p class="text-tertiary role-desc">{{ r.desc }}</p>
-            </div>
-            <span class="badge accent num">{{ roleCount(r.key) }} 人</span>
-          </div>
-        </GlassCard>
-      </div>
-
-      <GlassCard class="table-card matrix-card" :hoverable="false">
-        <div class="matrix-head">
-          <h2 class="card-title">权限基线矩阵（PRD §3.3）</h2>
-          <p class="legend text-tertiary">
-            <span class="cell-chip on">全局</span>全公司数据 ·
-            <span class="cell-chip mid">本部门</span>仅本部门数据 ·
-            <span class="cell-chip self">本人</span>仅本人数据 ·
-            <span class="cell-chip none">—</span>无权
-          </p>
+    <!-- 页签切换：新面板沿行进方向弹入（components/PaneSwitch.vue） -->
+    <PaneSwitch :active="tab" :order="['accounts', 'roles']" gap="var(--card-gap)">
+      <div :key="tab" class="pane-stack">
+      <!-- 账号管理：每个配了登录账号的员工一行 -->
+      <template v-if="tab === 'accounts'">
+        <div class="filter-bar">
+          <input v-model="keyword" class="filter-input" placeholder="搜索账号 / 姓名 / 部门" />
         </div>
-        <table class="g-table matrix">
-          <thead>
-            <tr>
-              <th>权限点</th>
-              <th v-for="r in ROLES" :key="r.key" class="role-col">{{ r.label }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="p in PERMISSIONS" :key="p.key">
-              <td>
-                <span class="text-tertiary group">{{ p.group }}</span>
-                <span class="td-strong">{{ p.label }}</span>
-                <span class="num perm-key">{{ p.key }}</span>
-              </td>
-              <td v-for="r in ROLES" :key="r.key" class="cell" :class="cell(r.key, p.key).cls">
-                {{ cell(r.key, p.key).text }}
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </GlassCard>
-      <p class="foot-note text-tertiary">
-        全员默认持有（不占矩阵）：{{ DEFAULT_FOR_ALL }}。基线在 7 天内只读，调整走迁移脚本；真实鉴权由服务端执行（默认拒绝、越权统一 403），前端仅做入口裁剪。
-      </p>
-    </template>
+        <GlassCard class="table-card" :hoverable="false">
+          <table class="g-table">
+            <thead>
+              <tr><th>账号</th><th>姓名</th><th>部门</th><th>岗位</th><th>角色</th><th>在职状态</th><th>账号启用</th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="e in accounts" :key="e.id" :class="{ off: e.state === '离职' }">
+                <td class="num td-strong">{{ e.username }}</td>
+                <td>
+                  <span class="emp-cell">
+                    <span class="avatar-dot" :style="avatarStyle(e)">{{ e.name.slice(0, 1) }}</span>
+                    <span class="td-strong">{{ e.name }}</span>
+                    <span v-if="isSelf(e)" class="badge accent">本人</span>
+                  </span>
+                </td>
+                <td class="text-secondary">{{ e.dept }}</td>
+                <td class="text-secondary">{{ e.position }}</td>
+                <td>
+                  <select
+                    class="glass-input role-select"
+                    :value="e.role"
+                    :disabled="locked(e)"
+                    :aria-label="`调整 ${e.name} 的角色`"
+                    @change="changeRole(e, $event)"
+                  >
+                    <option v-for="r in ROLES" :key="r.key" :value="r.key">{{ r.label }}</option>
+                  </select>
+                </td>
+                <td><span class="badge" :class="STATE_BADGE[e.state]">{{ e.state }}</span></td>
+                <td class="switch-cell">
+                  <MicroSwitch
+                    :model-value="e.accountState !== 'disabled' && e.state !== '离职'"
+                    :disabled="locked(e)"
+                    :label="`${e.name} 的账号启用状态`"
+                    @update:model-value="toggleAccount(e, $event)"
+                  />
+                  <span class="text-tertiary sw-text">
+                    {{ e.state === '离职' ? '随离职停用' : e.accountState === 'disabled' ? '已停用' : '已启用' }}
+                  </span>
+                </td>
+              </tr>
+              <tr v-if="!accounts.length">
+                <td colspan="7" class="empty-row">
+                  <EmptyState compact icon="shield" title="无匹配账号" hint="换个关键词试试" />
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </GlassCard>
+        <p class="foot-note text-tertiary">
+          停用后该账号再次访问即被强制下线；离职员工的账号随离职自动停用。演示账号统一密码 admin123。
+        </p>
+      </template>
+
+      <!-- 角色权限：7 角色卡片 + 权限基线矩阵 -->
+      <template v-else>
+        <div class="role-grid">
+          <GlassCard v-for="(r, i) in ROLES" :key="r.key" class="role-card" :hoverable="false" :delay="i * 35">
+            <div class="role-top">
+              <span class="role-mark">{{ r.label.slice(0, 1) }}</span>
+              <div class="role-who">
+                <h2 class="role-name">{{ r.label }}<span class="num role-key">{{ r.key }}</span></h2>
+                <p class="text-tertiary role-desc">{{ r.desc }}</p>
+              </div>
+              <span class="badge accent num">{{ roleCount(r.key) }} 人</span>
+            </div>
+          </GlassCard>
+        </div>
+
+        <GlassCard class="table-card matrix-card" :hoverable="false">
+          <div class="matrix-head">
+            <h2 class="card-title">权限基线矩阵（PRD §3.3）</h2>
+            <p class="legend text-tertiary">
+              <span class="cell-chip on">全局</span>全公司数据 ·
+              <span class="cell-chip mid">本部门</span>仅本部门数据 ·
+              <span class="cell-chip self">本人</span>仅本人数据 ·
+              <span class="cell-chip none">—</span>无权
+            </p>
+          </div>
+          <table class="g-table matrix">
+            <thead>
+              <tr>
+                <th>权限点</th>
+                <th v-for="r in ROLES" :key="r.key" class="role-col">{{ r.label }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="p in PERMISSIONS" :key="p.key">
+                <td>
+                  <span class="text-tertiary group">{{ p.group }}</span>
+                  <span class="td-strong">{{ p.label }}</span>
+                  <span class="num perm-key">{{ p.key }}</span>
+                </td>
+                <td v-for="r in ROLES" :key="r.key" class="cell" :class="cell(r.key, p.key).cls">
+                  {{ cell(r.key, p.key).text }}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </GlassCard>
+        <p class="foot-note text-tertiary">
+          全员默认持有（不占矩阵）：{{ DEFAULT_FOR_ALL }}。基线在 7 天内只读，调整走迁移脚本；真实鉴权由服务端执行（默认拒绝、越权统一 403），前端仅做入口裁剪。
+        </p>
+      </template>
+      </div>
+    </PaneSwitch>
 
     <ConfirmDialog ref="confirmDlg" />
   </div>

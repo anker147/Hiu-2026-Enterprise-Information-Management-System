@@ -35,7 +35,7 @@ npm run dev        # http://localhost:5173（/api 代理到 localhost:8080）
 npm run build      # 产物 dist/，生产将由 Rust 后端托管（单 exe 交付）
 ```
 
-> Pages 预览更新方式：`cd frontend && npm run build && rm -rf ../docs/app && cp -r dist/* ../docs/app/`，提交推送后 Pages 自动重建。
+> Pages 预览更新方式：`cd frontend && npm run build && rm -rf ../docs/app && mkdir -p ../docs/app && cp -r dist/* ../docs/app/`，提交推送后 Pages 自动重建。
 
 演示账号（密码均为 `admin123`，登录页可一键填入）：`admin` 管理员 · `gm` 总经理 · `manager` 部门经理（技术部）· `hr` 人力 · `finance` 财务 · `dev` 程序员 · `teacher` 教师。不同角色看到的菜单、数据和可操作项不同；连续输错 5 次锁定 10 分钟；勾选「记住登录状态」后刷新不掉线。
 

@@ -10,6 +10,8 @@
     <script>
       // 调试钩子（开发期保留：window.__errs 收集运行时错误，便于远程排查；项目收尾时移除）
       window.__errs = [];
+      // mock 开关（仅示例数据阶段）：failNext = 下一次模拟请求失败；failUpload = 下一次上传失败；delay = 模拟请求时延(ms)，用于预览骨架屏 / 失败态
+      window.__eims = { failNext: false, failUpload: false, delay: 0 };
       window.addEventListener('error', function (e) { window.__errs.push('err: ' + String(e.error && e.error.stack || e.message).slice(0, 600)); });
       window.addEventListener('unhandledrejection', function (e) { window.__errs.push('rej: ' + String(e.reason && e.reason.stack || e.reason).slice(0, 600)); });
       (function () {
@@ -21,8 +23,8 @@
         };
       })();
     </script>
-    <script type="module" crossorigin src="./assets/index-CMZngaCJ.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-QiHisy5R.css">
+    <script type="module" crossorigin src="./assets/index-T9lVR9W0.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-DIHWObsB.css">
   </head>
   <body>
     <div id="app"></div>

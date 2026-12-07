@@ -59,8 +59,8 @@ async function submit() {
       org.skipMustChangePwd(store.user.id);
       toast.info('当前环境不支持修改密码（需 HTTPS 或 localhost），已跳过本次改密');
     } else {
+      // 成功 / 失败的提示都由 store 统一给出：失败时 here 不会清标记，弹窗保持打开
       org.setPassword(store.user.id, hash, store.user);
-      toast.success('密码已更新，该账号的其他在线会话已吊销');
     }
     store.ensureSession(); // 同步登录态里的 mustChangePwd，弹窗随之关闭
   } finally {

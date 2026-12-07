@@ -1,53 +1,42 @@
 import { defineStore } from 'pinia';
-import { logs as seedLogs } from '../mock/data';
-
-const STORAGE_KEY = 'eims.logs.v1';
-const MAX_ITEMS = 200;
-
-function read() {
-  try {
-    const v = JSON.parse(localStorage.getItem(STORAGE_KEY));
-    if (Array.isArray(v)) return v;
-  } catch {
-    // 存储不可用或损坏时回退示例数据
-  }
-  return seedLogs.map((l) => ({ ...l }));
-}
+import * as api from '../api/endpoints';
+import { mapLog } from '../api/dto';
+import { can } from '../lib/permissions';
+import { scheduleDemoReset } from '../api/resetDemo';
 
 /**
- * 操作日志（PRD §4.10 / §8.3）：示例数据 + 本地操作留痕。
- * mock 阶段由各 store 调 write() 写入；接 API 后审计由服务端落库，本 store 仅做只读展示。
+ * 操作日志（PRD §4.10 / §8.3）：只读。
+ * 日志由服务端在业务接口内写入（契约不提供写入接口），前端只在日志页拉取展示；
+ * `write()` 保留为空实现，避免页面 / 组件里的旧调用报错。
  */
 export const useLogStore = defineStore('logs', {
-  state: () => ({ items: read() }),
+  state: () => ({
+    items: [],
+    loaded: false,
+  }),
   actions: {
-    /** 写入一条审计记录；actor 为当前用户，用于推导示例 IP */
-    write(domain, text, actor) {
-      const id = Math.max(0, ...this.items.map((i) => i.id)) + 1;
-      this.items.unshift({
-        id,
-        domain,
-        actor: actor?.name || '',
-        text,
-        ip: actor ? `192.168.1.${10 + (actor.id % 40)}` : '127.0.0.1',
-        at: Date.now(),
-        time: '',
-      });
-      if (this.items.length > MAX_ITEMS) this.items.length = MAX_ITEMS;
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(this.items));
-      } catch {
-        // 隐私模式等无法持久化的环境下仅保留在内存
+    async load() {
+      const { useAppStore } = await import('./app');
+      const role = useAppStore().user?.role;
+      if (!can(role, 'logs.view')) {
+        this.items = [];
+        this.loaded = true;
+        return [];
       }
+      const res = await api.logs.list({ page_size: 100 });
+      this.items = (res?.items || []).map(mapLog);
+      this.loaded = true;
+      return this.items;
     },
-    /** 恢复示例数据（系统管理页调用） */
+    /** 审计由服务端落库，前端不再本地留痕 */
+    write() {},
+    /** 登出 / 换号时清空审计日志（内容按角色裁剪，不能跨账号展示） */
+    clear() {
+      this.items = [];
+      this.loaded = false;
+    },
     reset() {
-      this.items = seedLogs.map((l) => ({ ...l }));
-      try {
-        localStorage.removeItem(STORAGE_KEY);
-      } catch {
-        // ignore
-      }
+      scheduleDemoReset();
     },
   },
 });

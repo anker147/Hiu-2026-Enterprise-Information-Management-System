@@ -4,20 +4,17 @@ import { useRouter } from 'vue-router';
 import AppIcon from './AppIcon.vue';
 import UserAvatar from './UserAvatar.vue';
 import { useAppStore } from '../stores/app';
-import { useOrgStore } from '../stores/org';
 import { useTaskStore } from '../stores/tasks';
-import { useNoticeStore } from '../stores/notices';
-import { can, scopeOf } from '../lib/permissions';
+import { mapEmployee, mapTask, mapNotice } from '../api/dto';
+import * as api from '../api/endpoints';
 
 /**
  * 顶栏全局搜索（PRD §4.12）：员工 / 任务 / 公告关键字聚合下拉，↑ ↓ 选择、Enter 打开、Esc 关闭，按「/」快速聚焦。
- * 数据范围跟随当前角色（无 people.view 的角色不出员工分组）。接 API 后换 GET /api/v1/search?q=…
+ * 数据范围由服务端按角色裁剪（GET /search，每组最多 4 条）；无 people.view 时 employees_allowed=false，不出员工分组。
  */
 const router = useRouter();
 const store = useAppStore();
-const org = useOrgStore();
 const tasks = useTaskStore();
-const notices = useNoticeStore();
 
 const q = ref('');
 const open = ref(false);
@@ -26,37 +23,53 @@ const rootEl = ref(null);
 const inputEl = ref(null);
 const pos = ref({ top: 0, right: 0 });
 
-const employees = computed(() => {
-  if (!can(store.user?.role, 'people.view')) return [];
-  return scopeOf(store.user?.role, 'people.view') === 'department'
-    ? org.active.filter((e) => e.dept === store.user.deptName)
-    : org.active;
-});
+const EMPTY = { employees_allowed: false, employees: [], tasks: [], notices: [] };
+const result = ref({ ...EMPTY });
+/** 请求序号：慢响应回来时若已不是最新一次输入，直接丢弃，避免结果乱序 */
+let seq = 0;
+let timer = 0;
+
+async function runSearch(kw) {
+  const mine = ++seq;
+  try {
+    const res = await api.search.query(kw);
+    if (mine !== seq) return;
+    result.value = {
+      employees_allowed: !!res?.employees_allowed,
+      employees: (res?.employees || []).map(mapEmployee),
+      tasks: (res?.tasks || []).map(mapTask),
+      notices: (res?.notices || []).map(mapNotice),
+    };
+  } catch {
+    if (mine === seq) result.value = { ...EMPTY };
+  }
+}
 
 const groups = computed(() => {
-  const kw = q.value.trim().toLowerCase();
-  if (!kw) return [];
-  const hit = (...vals) => vals.some((v) => String(v || '').toLowerCase().includes(kw));
+  if (!q.value.trim()) return [];
   const out = [];
-  if (can(store.user?.role, 'people.view')) {
-    out.push({
-      key: 'emp', label: '员工', icon: 'users',
-      rows: employees.value.filter((e) => hit(e.name, e.position, e.dept, e.username, String(e.id).padStart(4, '0'))).slice(0, 4),
-    });
+  if (result.value.employees_allowed) {
+    out.push({ key: 'emp', label: '员工', icon: 'users', rows: result.value.employees });
   }
-  out.push({
-    key: 'task', label: '任务', icon: 'tasks',
-    rows: tasks.scoped(store.user).filter((t) => hit(t.title, t.assignee, t.publisher)).slice(0, 4),
-  });
-  out.push({ key: 'notice', label: '公告', icon: 'notice', rows: notices.sorted.filter((n) => hit(n.title)).slice(0, 4) });
+  out.push({ key: 'task', label: '任务', icon: 'tasks', rows: result.value.tasks });
+  out.push({ key: 'notice', label: '公告', icon: 'notice', rows: result.value.notices });
   return out.filter((g) => g.rows.length);
 });
 const flat = computed(() => groups.value.flatMap((group) => group.rows.map((row) => ({ group, row }))));
 const STATUS_BADGE = { 已完成: 'success', 已逾期: 'danger', 进行中: 'accent' };
 
-watch(q, () => {
-  open.value = !!q.value.trim();
+watch(q, (value) => {
+  const kw = value.trim();
+  open.value = !!kw;
   active.value = 0;
+  clearTimeout(timer);
+  if (!kw) {
+    seq += 1;
+    result.value = { ...EMPTY };
+    return;
+  }
+  // 输入停顿 180ms 再查，避免逐字打满接口
+  timer = setTimeout(() => runSearch(kw), 180);
 });
 watch(flat, (list) => {
   if (active.value >= list.length) active.value = Math.max(0, list.length - 1);
@@ -84,7 +97,8 @@ function show() {
 function go({ group, row }) {
   if (group.key === 'emp') router.push({ path: '/people', query: { q: row.name } });
   else if (group.key === 'task') {
-    const mine = tasks.mine(store.user).includes(row);
+    // 结果来自 /search，不在 store 里，按指派人判断该开「我的任务」还是「全部任务」
+    const mine = row.assigneeId === store.user?.id;
     router.push({ path: '/tasks', query: { open: row.id, ...(mine ? {} : { tab: 'all' }) } });
   } else router.push({ path: '/notices', query: { open: row.id } });
   open.value = false;
@@ -125,6 +139,7 @@ onMounted(() => {
   window.addEventListener('resize', syncPos);
 });
 onUnmounted(() => {
+  clearTimeout(timer);
   document.removeEventListener('pointerdown', onDocPointer);
   document.removeEventListener('keydown', onDocKey);
   window.removeEventListener('resize', syncPos);

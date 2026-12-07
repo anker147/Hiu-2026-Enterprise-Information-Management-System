@@ -123,7 +123,7 @@ function shiftAttMonth(n) {
   attMonth.value = addMonths(attMonth.value, n);
 }
 
-/* ── 头像更换（PRD §4.11）：选图后前端 canvas 压缩为 512×512 JPEG 再保存；接 API 后换 POST /api/v1/files（category=avatar） ── */
+/* ── 头像更换（PRD §4.11）：选图后前端 canvas 压缩为 512×512 JPEG，再走 PUT /api/v1/employees/{id}/avatar ── */
 const myAvatar = computed(() => meEmployee.value?.avatar || '');
 const avatarInput = ref(null);
 const avatarBusy = ref(false);
@@ -139,7 +139,8 @@ async function onAvatarPicked(e) {
   avatarBusy.value = true;
   try {
     const dataUrl = await compressImage(file);
-    org.setAvatar(store.user.id, dataUrl, store.user);
+    const res = await org.setAvatar(store.user.id, dataUrl, store.user);
+    if (!res?.ok) return; // 失败文案已由 store 弹出，这里不再报成功
     flipping.value = false;
     requestAnimationFrame(() => {
       flipping.value = true; // 液态翻转动效（PRD §6.8 #12）
@@ -156,7 +157,7 @@ function goAttendance() {
   router.push('/attendance');
 }
 
-// ── 修改密码（保留原校验逻辑；mock 阶段校验旧口令并保存新口令摘要） ──
+// ── 修改密码（POST /api/v1/auth/password：服务端校验旧口令并重算 Argon2id 摘要） ──
 const pwd = ref({ old: '', new: '', confirm: '' });
 async function changePwd() {
   const { old: o, new: n, confirm: c } = pwd.value;
@@ -166,10 +167,9 @@ async function changePwd() {
   if (!(await store.verifyPassword(o))) { toast.error('当前密码不正确'); return; }
   const hash = await hashSecret(n);
   if (!hash) { toast.error('当前环境不支持修改密码（需 HTTPS 或 localhost）'); return; }
+  // 提示与「回登录页重新登录」由 store 统一处理（服务端会吊销全部会话）
   org.setPassword(store.user.id, hash, store.user);
-  store.ensureSession(); // 同步登录态（「首次登录须改密」标记随之清除）
   pwd.value = { old: '', new: '', confirm: '' };
-  toast.success('密码已更新，全部在线会话已吊销（mock）——待接 POST /api/v1/auth/password');
 }
 
 function onFx() {

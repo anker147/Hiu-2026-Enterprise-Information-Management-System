@@ -2,6 +2,7 @@ import { createRouter, createWebHashHistory } from 'vue-router';
 import { useAppStore } from '../stores/app';
 import { useToastStore } from '../stores/toast';
 import { can } from '../lib/permissions';
+import { bootstrap } from '../api/bootstrap';
 
 /**
  * 路由表（PRD §6.8 页面清单 12 页 + 系统管理）
@@ -81,12 +82,19 @@ const router = createRouter({
   routes,
 });
 
-// 会话守卫（PRD §4.1）：未登录跳登录页；mock 阶段用 store 判断，接 API 后换 401 拦截
-router.beforeEach((to) => {
+// 会话守卫（PRD §4.1）：首次进入先用 GET /auth/me 与服务端对账并拉取数据；
+// 之后 401 由 API 层统一兜底（清会话 + 回登录页）
+router.beforeEach(async (to) => {
   const store = useAppStore();
+  const loggedIn = await bootstrap();
+
+  if (to.name === 'login') {
+    return loggedIn ? { name: 'dashboard' } : true;
+  }
+  if (!loggedIn) return { name: 'login' };
+
   store.ensureSession(); // 角色调整即时生效；账号停用 / 离职则强制下线
-  if (to.name !== 'login' && !store.isLoggedIn) return { name: 'login' };
-  if (to.name === 'login' && store.isLoggedIn) return { name: 'dashboard' };
+  if (!store.isLoggedIn) return { name: 'login' };
   // 无权限的入口：回工作台并提示（展示裁剪；真实鉴权在服务端，默认拒绝，PRD §3.2）
   if (to.meta?.perm && !can(store.user?.role, to.meta.perm)) {
     useToastStore().error('没有访问该模块的权限');

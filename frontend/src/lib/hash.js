@@ -1,11 +1,13 @@
 /**
- * 演示用口令摘要（SHA-256，Web Crypto）：浏览器只保存摘要，不保存明文。
- * 仅用于 mock 阶段演示「初始密码 / 修改密码后可登录」；真实方案为服务端 Argon2id（PRD §4.1 / §8.1）。
- * 非安全上下文（无 crypto.subtle）返回 null，此时所有账号回退为统一演示密码。
+ * 口令预处理（前端不再做摘要）。
+ *
+ * 背景：身份认证已改为服务端 Argon2id（POST /auth/login、POST /auth/password），
+ * 浏览器只负责把用户输入的口令原样交给后端，**不再**在本地生成 SHA-256 摘要 ——
+ * 摘要不能当作口令使用，且在服务端换算法后无法兼容。
+ *
+ * 保留这个函数（以及它的异步形态）是因为登录表单、新建员工、改密弹窗都以
+ * `await hashSecret(...)` 的写法调用它；这里只做原样透传，保持调用方零改动。
  */
 export async function hashSecret(text) {
-  if (!globalThis.crypto?.subtle) return null;
-  const data = new TextEncoder().encode(`hiu-eims-demo:${text}`);
-  const digest = await crypto.subtle.digest('SHA-256', data);
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  return String(text ?? '');
 }

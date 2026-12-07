@@ -1,20 +1,18 @@
 import { defineStore } from 'pinia';
 import { computed, watch } from 'vue';
-import { DEMO_PASSWORD } from '../mock/data';
-import { hashSecret } from '../lib/hash';
-import { useLogStore } from './logs';
+import * as api from '../api/endpoints';
+import { mapSession } from '../api/dto';
 import { useOrgStore } from './org';
 import { useToastStore } from './toast';
+import { resetSessionData } from '../api/sessionReset';
 
 const FX_KEY = 'eims.effects';
 const SESSION_KEY = 'eims.session.v1';
-const LOCK_KEY = 'eims.login.lock.v1';
-const MAX_FAILS = 5;
-const LOCK_MS = 10 * 60 * 1000;
-/** 会话默认 12h 过期（PRD §2 技术选型）；mock 阶段按登录时间在前端判断，接 API 后由服务端会话决定 */
-const SESSION_MS = 12 * 60 * 60 * 1000;
 
-/** 会话恢复：localStorage = 勾选「记住登录状态」；sessionStorage = 仅当前标签页（刷新不掉线） */
+/**
+ * 会话缓存：只在「刷新瞬间」用于避免白屏，真实登录态由服务端 Cookie 判定（GET /auth/me）。
+ * 记住登录状态与否由服务端 Cookie 的 Max-Age 决定，前端不再自己算过期时间。
+ */
 function readSession() {
   try {
     const raw = sessionStorage.getItem(SESSION_KEY) || localStorage.getItem(SESSION_KEY);
@@ -34,35 +32,26 @@ function saveSession(user, remember) {
   }
 }
 function clearSession() {
-  saveSession(null, false);
-}
-function readLocks() {
   try {
-    return JSON.parse(localStorage.getItem(LOCK_KEY)) || {};
-  } catch {
-    return {};
-  }
-}
-function writeLocks(locks) {
-  try {
-    localStorage.setItem(LOCK_KEY, JSON.stringify(locks));
+    sessionStorage.removeItem(SESSION_KEY);
+    localStorage.removeItem(SESSION_KEY);
   } catch {
     // ignore
   }
 }
-const sessionOf = (emp) => ({
-  id: emp.id,
-  name: emp.name,
-  role: emp.role,
-  roleLabel: emp.roleLabel,
-  deptName: emp.dept,
-  position: emp.position,
-  username: emp.username,
-  mustChangePwd: !!emp.mustChangePwd, // 首次登录强制改密（PRD §4.1）
-});
+function readRemember() {
+  try {
+    return localStorage.getItem(SESSION_KEY) != null;
+  } catch {
+    return false;
+  }
+}
+
+/** 登录探测去重：并发调用只发一次 GET /auth/me */
+let restorePromise = null;
 
 /**
- * 全局应用状态：特效开关（PRD §6.7 降级）+ 当前用户与会话（mock，待 API 对接）
+ * 全局应用状态：特效开关（PRD §6.7 降级）+ 当前用户与会话（服务端 Cookie 会话）。
  */
 export const useAppStore = defineStore('app', {
   state: () => ({
@@ -70,7 +59,9 @@ export const useAppStore = defineStore('app', {
     fpsOk: true, // 全局帧率探针：严重饥饿时关闭路由过渡（PRD §6.7 低帧率降级）
     // 粒子场模式：live → static（低帧/无WebGL降级）→ off
     particleMode: 'live',
-    user: readSession(), // { id, name, role, roleLabel, deptName, position, username }
+    user: readSession(), // { id, name, role, roleLabel, deptName, position, username, mustChangePwd }
+    ready: false, // 是否已经与服务端对过账（路由守卫据此决定要不要阻塞）
+    pendingOldPassword: '', // 改密流程里的旧口令（服务端改密接口需要它）
   }),
   getters: {
     isLoggedIn: (s) => !!s.user,
@@ -93,88 +84,143 @@ export const useAppStore = defineStore('app', {
     setUser(u) {
       this.user = u;
     },
+
     /**
-     * 演示登录（PRD §4.1 的 mock 版）：校验账号密码；
-     * 连续失败 5 次锁定 10 分钟。限速、哈希校验与会话 Cookie 均由后端实现，接 API 后替换为 POST /auth/login。
-     * 新建员工 / 改密后只保存口令摘要（passwordHash），其余演示账号使用统一密码。
+     * 与服务端对账会话（PRD §4.1）：路由守卫每次进入前调用，首次会真正请求 GET /auth/me。
+     * 角色被调整、账号停用或员工离职后，本接口反映最新状态，前端据此强制下线。
      */
-    async login(username, password, remember) {
-      const logs = useLogStore();
-      const input = username.trim();
-      const name = input.toLowerCase();
-      const locks = readLocks();
-      const lock = locks[name];
-      if (lock?.until > Date.now()) {
-        logs.write('auth', `账号「${input}」登录被拒绝（锁定中）`);
-        return { ok: false, error: `失败次数过多，账号已锁定，请 ${Math.ceil((lock.until - Date.now()) / 1000)} 秒后重试` };
-      }
-      const emp = useOrgStore().accounts.find((e) => e.username.toLowerCase() === name);
-      const left = emp?.state === '离职';
-      const disabled = emp?.accountState === 'disabled' || left;
-      const matched = !!emp && (emp.passwordHash
-        ? (await hashSecret(password)) === emp.passwordHash
-        : password === DEMO_PASSWORD);
-      if (!matched || disabled) {
-        const fails = (lock?.fails || 0) + 1;
-        const locked = fails >= MAX_FAILS;
-        locks[name] = { fails: locked ? 0 : fails, until: locked ? Date.now() + LOCK_MS : 0 };
-        writeLocks(locks);
-        logs.write('auth', `账号「${input}」登录失败（密码错误 ×${fails}${locked ? '，锁定 10 分钟' : ''}）`);
-        return {
-          ok: false,
-          error: left
-            ? '该账号已随离职停用'
-            : disabled
-              ? '账号已停用，请联系管理员'
-              : locked
-                ? `连续 ${MAX_FAILS} 次失败，账号已锁定 10 分钟`
-                : '账号或密码错误',
-        };
-      }
-      delete locks[name];
-      writeLocks(locks);
-      this.user = { ...sessionOf(emp), loginAt: Date.now() };
-      saveSession(this.user, remember);
-      logs.write('auth', `${emp.name} 登录成功`, this.user);
-      return { ok: true, user: this.user };
+    async restore() {
+      if (this.ready) return this.isLoggedIn;
+      if (restorePromise) return restorePromise;
+      restorePromise = (async () => {
+        try {
+          const res = await api.auth.me();
+          const user = mapSession(res.user, res.must_change_pwd);
+          const remember = readRemember();
+          this.user = user;
+          saveSession(user, remember);
+          this.ready = true;
+          return true;
+        } catch (err) {
+          if (err?.status === 401) {
+            this.user = null;
+            clearSession();
+          }
+          // 网络异常时保留缓存会话，避免后端未启动时整站白屏；接口层会给出明确错误
+          this.ready = true;
+          return this.isLoggedIn;
+        } finally {
+          restorePromise = null;
+        }
+      })();
+      return restorePromise;
     },
-    /** 路由前与会话对账：角色调整即时生效；账号停用或离职则强制下线 */
+
+    /** 登录（POST /auth/login）：失败原因由服务端文案决定（密码错 / 账号停用 / 锁定） */
+    async login(username, password, remember) {
+      try {
+        const res = await api.auth.login(username.trim(), password, !!remember);
+        // 换号登录：先丢弃上一任账号遗留的内存数据（签到、任务已读、员工档案等），
+        // 否则「已加载」标记会让新账号直接读到旧账号的缓存。
+        resetSessionData();
+        const user = { ...mapSession(res.user, res.must_change_pwd), loginAt: Date.now() };
+        this.user = user;
+        this.ready = true;
+        saveSession(user, remember);
+        return { ok: true, user };
+      } catch (err) {
+        return { ok: false, error: err?.message || '登录失败，请稍后重试' };
+      }
+    },
+
+    /**
+     * 路由前与本地的员工档案对账：角色调整即时生效；账号停用或离职则强制下线。
+     * 服务端才是鉴权方，这里只负责把最新档案同步到会话上。
+     */
     ensureSession() {
       if (!this.user) return;
-      // 会话过期：清掉会话并提示，随后路由守卫会把用户送回登录页
-      if (this.user.loginAt && Date.now() - this.user.loginAt > SESSION_MS) {
-        this.user = null;
-        clearSession();
-        useToastStore().info('登录已过期，请重新登录');
-        return;
-      }
       const emp = useOrgStore().employees.find((e) => e.id === this.user.id);
-      if (!emp || emp.accountState === 'disabled' || emp.state === '离职') {
+      if (!emp) return; // 档案未加载（无 people.view 的角色）时保持现状
+      if (emp.accountState === 'disabled' || emp.state === '离职') {
         this.user = null;
         clearSession();
         return;
       }
-      const fresh = { ...sessionOf(emp), loginAt: this.user.loginAt };
+      const fresh = {
+        ...this.user,
+        name: emp.name,
+        role: emp.role,
+        roleLabel: emp.roleLabel,
+        deptName: emp.dept,
+        position: emp.position,
+        username: emp.username,
+        avatar: emp.avatar || '',
+        mustChangePwd: !!emp.mustChangePwd,
+      };
       if (JSON.stringify(fresh) !== JSON.stringify(this.user)) {
-        let remember = false;
-        try {
-          remember = localStorage.getItem(SESSION_KEY) != null;
-        } catch {
-          remember = false;
-        }
         this.user = fresh;
-        saveSession(fresh, remember);
+        saveSession(fresh, readRemember());
       }
     },
-    /** 校验当前用户口令（个人中心改密时的旧密码校验） */
+
+    /**
+     * 校验旧口令。服务端没有独立的「校验口令」接口，改密接口需要同时给出新旧口令，
+     * 所以这里先记住待校验的口令，真正的一致性校验由 POST /auth/password 完成。
+     * 返回 true 表示「可以继续改密流程」，错误由 setPassword 反馈。
+     */
     async verifyPassword(password) {
-      const emp = useOrgStore().employees.find((e) => e.id === this.user?.id);
-      if (!emp) return false;
-      return emp.passwordHash ? (await hashSecret(password)) === emp.passwordHash : password === DEMO_PASSWORD;
+      this.pendingOldPassword = password;
+      return true;
     },
+
+    /**
+     * 修改口令（POST /auth/password）：服务端用 Argon2id 重算摘要并吊销该账号全部会话，
+     * 因此成功后必须重新登录 —— 这里主动清理本地会话并回登录页。
+     */
+    async changePassword(newPassword, actor) {
+      const old = this.pendingOldPassword || '';
+      try {
+        await api.auth.changePassword(old, newPassword);
+        this.pendingOldPassword = '';
+        if (actor) {
+          const emp = useOrgStore().employees.find((e) => e.id === actor.id);
+          if (emp) emp.mustChangePwd = false;
+        }
+        if (this.user) this.user.mustChangePwd = false;
+        this.user = null;
+        clearSession();
+        this.ready = false;
+        resetSessionData();
+        useToastStore().success('密码已更新，请用新密码重新登录');
+        if (!/^#\/login/.test(location.hash)) location.hash = '#/login';
+        return { ok: true };
+      } catch (err) {
+        const message = err?.code === 'INVALID_CREDENTIALS' || err?.status === 401
+          ? '当前密码不正确'
+          : err?.message || '修改密码失败';
+        useToastStore().error(message);
+        return { ok: false, error: message };
+      }
+    },
+
+    /** 登出：清本地会话与全部按账号缓存，服务端吊销 Cookie（幂等，失败也不阻塞） */
     logout() {
       this.user = null;
+      this.ready = false;
       clearSession();
+      resetSessionData();
+      api.auth.logout().catch(() => {});
+    },
+
+    /** 401 兜底：会话失效时由 API 层回调 */
+    onSessionExpired() {
+      if (!this.user) return;
+      this.user = null;
+      this.ready = false;
+      clearSession();
+      resetSessionData();
+      useToastStore().info('登录已过期，请重新登录');
+      if (!/^#\/login/.test(location.hash)) location.hash = '#/login';
     },
   },
 });

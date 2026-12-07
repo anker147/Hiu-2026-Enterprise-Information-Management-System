@@ -1,0 +1,3024 @@
+openapi: 3.0.3
+
+info:
+  title: Hiu EIMS 2026 · 企业信息管理系统 API
+  version: 1.0.0
+  description: |
+    本契约由 `frontend/src/stores/*` 与各页面交互反推得出，是 Rust + SQLite 后端的唯一实现依据（D1 契约冻结件）。
+
+    ## 三条全局约定（前端已按此写死，后端必须对齐）
+
+    1. **字段命名统一 snake_case**。前端 store 现为 camelCase（`roleLabel` / `applicantId`），
+       接通时由请求层做一次字段映射；契约本身不再迁就前端命名。
+    2. **时刻统一为 `YYYY-MM-DD HH:mm` 定长零填充字符串**（服务端本地时区 UTC+08:00），
+       日期为 `YYYY-MM-DD`，仅时刻为 `HH:mm`。前端大量使用**字符串字典序**比较与排序
+       （`a.submittedAt < b.submittedAt`、`startsWith('2026-12')`），因此禁止改为无时区的
+       epoch 数字或省略前导零。
+    3. **分页统一** `?page=1&page_size=10` → `{ total, items }`，`total` 是筛选后的总数而非当前页条数。
+
+    ## 鉴权与越权
+
+    - 会话：HttpOnly + `SameSite=Lax` Cookie，**可吊销**；不得由前端读取或写入 token。
+    - 权限矩阵见 `frontend/src/lib/permissions.js`（PRD §3.3），前端只做展示裁剪，
+      **服务端一律 fail-closed**：未登记的权限点不放行，越权统一 `403`。
+    - 每个操作上的 `x-permission` 标注对应的权限点与数据范围（`all` / `department` / `self`）；
+      未标注者表示全员可访问，但仍需登录且数据范围受限。
+    - 两类强制业务约束（前端已有对应防御，后端必须独立校验）：
+      1. **审批不可自审**：`applicant_id == 当前用户` 时 `POST /applications/{id}/decision` 必须 `403`，
+         且 `GET /applications?tab=inbox` 不得把本人申请放进待办。
+      2. **任务进度只能被指派人上报**：`assignee_id != 当前用户` 时 `POST /tasks/{id}/reports` 必须 `403`。
+
+    ## 错误格式
+
+    所有非 2xx 响应共用 `ErrorResponse`：`{ "error": { "code": "...", "message": "...", "details": {...} } }`。
+    `code` 供程序判断（大写下划线），`message` 是可直接展示给用户的中文文案。
+    登录失败次数超限返回 `429`，并在 `Retry-After` 响应头给出剩余秒数。
+
+    ## 审计
+
+    登录成败、员工与部门变动、审批裁决、公告与任务操作、文件上传删除**由服务端在对应接口内落库**。
+    前端不存在"写日志"接口，`GET /logs` 为纯只读展示。
+  contact:
+    name: Hiu EIMS 项目组
+  license:
+    name: 仅供课程学习交流使用
+
+servers:
+  - url: http://localhost:8080
+    description: 本地开发（Vite 将 /api 代理到此地址）
+  - url: /
+    description: 生产（Rust 单 exe 同时托管 dist 与 API，无 CORS）
+
+tags:
+  - name: 认证
+    description: 登录、登出、会话与改密
+  - name: 偏好
+    description: 个人调色板与工作台布局
+  - name: 工作台
+    description: 首页聚合概览
+  - name: 组织
+    description: 部门增删改查
+  - name: 人员
+    description: 员工档案、离职、账号与头像
+  - name: 审批
+    description: 请假申请单状态机
+  - name: 任务
+    description: 任务指派与进度上报
+  - name: 公告
+    description: 公告发布、撤回、置顶与已读
+  - name: 通知
+    description: 通知中心（P1）
+  - name: 考勤
+    description: 签到与签到概览
+  - name: 统计
+    description: 六类聚合统计（前端不做二次计算）
+  - name: 资料库
+    description: 文件元数据、上传下载、容量与关联图谱
+  - name: 审计
+    description: 操作日志只读
+  - name: 搜索
+    description: 顶栏全局搜索
+  - name: 运维
+    description: 演示数据重置等非业务接口
+
+security:
+  - cookieAuth: []
+
+paths:
+  # ────────────────────────────── 认证 ──────────────────────────────
+  /api/v1/auth/login:
+    post:
+      tags: [认证]
+      summary: 登录
+      description: |
+        校验账号口令并建立 HttpOnly 会话 Cookie。
+        - 密码用 Argon2id 校验；连续失败 5 次锁定 10 分钟，锁定期间返回 `429` 且 `Retry-After` 为剩余秒数。
+        - 账号停用或员工已离职时返回 `403`（`ACCOUNT_DISABLED` / `EMPLOYEE_LEFT`），不可与"密码错误"混同提示。
+        - `must_change_pwd=true` 时前端弹出不可关闭的强制改密弹窗。
+        - 每次尝试（成功与失败）都写入审计日志。
+      operationId: login
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: '登录成功，响应头携带 Set-Cookie 会话 Cookie（HttpOnly; SameSite=Lax; Path=/）'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          description: 账号或密码错误（`INVALID_CREDENTIALS`，不区分账号是否存在）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 账号已停用或员工已离职
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /api/v1/auth/logout:
+    post:
+      tags: [认证]
+      summary: 登出
+      description: 吊销当前会话并清除 Cookie。重复调用也返回 `204`（幂等）。
+      operationId: logout
+      responses:
+        '204':
+          description: 已登出
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/auth/me:
+    get:
+      tags: [认证]
+      summary: 取当前会话用户
+      description: |
+        路由守卫与页面刷新时调用，用于恢复登录态并按最新角色重算菜单与按钮。
+        角色被调整、账号被停用或员工离职后，本接口必须反映最新状态（前端据此强制下线）。
+      operationId: getCurrentUser
+      responses:
+        '200':
+          description: 当前用户
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/auth/password:
+    post:
+      tags: [认证]
+      summary: 修改本人密码
+      description: |
+        校验旧密码后更新为新密码（Argon2id），**并吊销该账号全部在线会话**（含当前会话，需重新登录）。
+        新密码至少 8 位。个人中心与首次登录强制改密共用本接口。
+      operationId: changePassword
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangePasswordRequest'
+      responses:
+        '204':
+          description: 已更新，所有会话已吊销
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          description: 新密码不符合强度要求（`WEAK_PASSWORD`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  # ────────────────────────────── 偏好 ──────────────────────────────
+  /api/v1/users/me/preferences:
+    get:
+      tags: [偏好]
+      summary: 取个人偏好
+      description: 调色板与工作台布局，按账号保存。首次访问返回默认值（`preset=aurora`、`preset=balanced`）。
+      operationId: getPreferences
+      responses:
+        '200':
+          description: 个人偏好
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Preferences'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    put:
+      tags: [偏好]
+      summary: 保存个人偏好
+      description: |
+        整体覆盖或部分更新均可（缺省字段保持原值）。`glass` 限定 0.5–1.5，`radius` ∈ `sm|std|lg`，
+        `preset` ∈ 6 套预设 key 或 `custom`（此时 `custom.from` / `custom.to` 必须为合法十六进制色值）。
+        偏好不属于演示数据，重置演示数据不得清除。
+      operationId: updatePreferences
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Preferences'
+      responses:
+        '204':
+          description: 已保存
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  # ────────────────────────────── 工作台 ──────────────────────────────
+  /api/v1/dashboard/summary:
+    get:
+      tags: [工作台]
+      summary: 工作台汇总
+      description: |
+        首屏四张统计卡 + 签到状态 + 容量水位一次取回。所有数值按当前用户的数据范围计算：
+        `approvals.pending` 只统计有权审批且非本人提交的申请；`my_tasks` 只统计 `assignee_id = 当前用户` 的任务；
+        `attendance.checked/total` 按 `attendance.overview` 的范围（无该权限时仅本人）。
+        `capacity` 仅 admin 需要，其他角色可返回 `null`。
+        前端按"任一子项失败即整卡失败"处理，因此本接口必须原子成功，不要部分降级。
+      operationId: getDashboardSummary
+      responses:
+        '200':
+          description: 汇总数据
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DashboardSummary'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  # ────────────────────────────── 组织 ──────────────────────────────
+  /api/v1/departments:
+    get:
+      tags: [组织]
+      summary: 部门列表
+      description: |
+        `count` 为在职 + 试用期人数（不含离职）。`planned=true` 表示该部门使用编制数口径，
+        人数不随档案增删浮动；新建部门返回 `planned=false`，`count` 由服务端实时计算。
+        `manager` 仅返回本部门（`x-permission: org.view = department`）。
+      operationId: listDepartments
+      x-permission: org.view
+      responses:
+        '200':
+          description: 部门列表（不分页）
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Department'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [组织]
+      summary: 新建部门
+      description: 名称不可重复（`409 DEPARTMENT_NAME_TAKEN`）。新建部门默认 `planned=false`、`count=0`。
+      operationId: createDepartment
+      x-permission: org.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DepartmentInput'
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Department'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/v1/departments/{id}:
+    parameters:
+      - $ref: '#/components/parameters/PathId'
+    put:
+      tags: [组织]
+      summary: 编辑部门
+      description: 允许部分字段。**改名必须级联更新该部门下所有员工档案的 `dept` 字段**，否则前端按部门名筛选会失效。
+      operationId: updateDepartment
+      x-permission: org.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DepartmentInput'
+      responses:
+        '200':
+          description: 更新后的部门
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Department'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    delete:
+      tags: [组织]
+      summary: 删除部门
+      description: 删除保护：部门下仍有在职或试用期员工时返回 `409 DEPARTMENT_NOT_EMPTY`（`details.count` 为人数）。
+      operationId: deleteDepartment
+      x-permission: org.manage
+      responses:
+        '204':
+          description: 已删除
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  # ────────────────────────────── 人员 ──────────────────────────────
+  /api/v1/employees:
+    get:
+      tags: [人员]
+      summary: 员工列表
+      description: |
+        关键字匹配姓名 / 工号（4 位补零）/ 手机号 / 岗位 / 账号。`state` 支持 `在职|试用期|离职`。
+        `manager` 只能看到本部门（`x-permission: people.view = department`）；无 `people.view` 的角色整体 `403`。
+        **手机号按调用者权限脱敏**：无 `people.manage` 时返回 `138****6621`；任何情况都不返回密码字段。
+        列表响应不含 `history`（详情接口才返回）。
+      operationId: listEmployees
+      x-permission: people.view
+      parameters:
+        - $ref: '#/components/parameters/Keyword'
+        - name: dept_id
+          in: query
+          description: 部门 id
+          schema:
+            type: integer
+        - name: role
+          in: query
+          description: 角色编码
+          schema:
+            $ref: '#/components/schemas/Role'
+        - name: state
+          in: query
+          description: 在职状态
+          schema:
+            $ref: '#/components/schemas/EmployeeState'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: 分页员工列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmployeeList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [人员]
+      summary: 新建员工
+      description: |
+        同时可创建登录账号：填了 `username` 即建账号，`password` 必填（服务端只存 Argon2id 摘要，明文不落库、不回显）。
+        `username` 重复返回 `409 USERNAME_TAKEN`。`hired` 为今天时自动写入"入职（今日办理）"的 history 记录。
+      operationId: createEmployee
+      x-permission: people.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmployeeCreateInput'
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Employee'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/v1/employees/{id}:
+    parameters:
+      - $ref: '#/components/parameters/PathId'
+    get:
+      tags: [人员]
+      summary: 员工详情
+      description: |
+        含 `history`（入职记录，按时间正序）。详情抽屉的"请假记录"由前端另调
+        `GET /applications?tab=mine&applicant_id={id}` 获取，本接口不内联，避免分页口径分叉。
+        本人档案始终可读（用于个人中心展示头像 / 手机号 / 入职日期）；查看他人档案要求 `people.view`。
+      operationId: getEmployee
+      x-permission: self_or_people.view
+      responses:
+        '200':
+          description: 员工详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Employee'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [人员]
+      summary: 编辑员工档案
+      description: |
+        允许部分字段。部门 / 岗位 / 角色 / 在职状态发生变化时，服务端必须自动追加一条 `history`
+        （文案示例：`部门由 技术部 调整为 市场部`、`转正（在职）`、`办理离职`）。
+        `state` 改为 `离职` 时同时把 `account_state` 置为 `disabled`。
+      operationId: updateEmployee
+      x-permission: people.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmployeeUpdateInput'
+      responses:
+        '200':
+          description: 更新后的员工
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Employee'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/employees/{id}/dismiss:
+    post:
+      tags: [人员]
+      summary: 办理离职（软删除）
+      description: |
+        员工置为 `离职`、账号置为 `disabled` 并吊销其全部会话，追加 history（`办理离职：{note}`）。
+        记录保留在库中，列表默认仍可查询到（前端状态筛选可见）。已离职再次调用返回 `409 ALREADY_DISMISSED`。
+      operationId: dismissEmployee
+      x-permission: people.dismiss
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note:
+                  type: string
+                  maxLength: 200
+                  description: 离职说明，写入 history
+      responses:
+        '200':
+          description: 离职后的员工
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Employee'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/v1/employees/{id}/account:
+    patch:
+      tags: [人员]
+      summary: 账号启停与角色调整
+      description: |
+        仅管理员。调整角色时写入 history（`角色调整为 部门经理`）；停用账号必须**立即吊销该账号全部会话**，
+        使其下一次请求即被强制下线。不能停用或降级自己的账号（`409 CANNOT_MODIFY_SELF`）。
+      operationId: updateEmployeeAccount
+      x-permission: accounts.manage
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                role:
+                  $ref: '#/components/schemas/Role'
+                account_state:
+                  $ref: '#/components/schemas/AccountState'
+              minProperties: 1
+      responses:
+        '200':
+          description: 更新后的员工
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Employee'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/v1/employees/{id}/avatar:
+    put:
+      tags: [人员]
+      summary: 上传 / 更换头像
+      description: |
+        前端已把图片居中裁剪并压缩为 512×512 JPEG，但仍**不得信任**：服务端需重新校验 MIME 与魔数、
+        限制 ≤ 512KB、重新编码落盘（UUID 文件名）。成功返回可访问的 URL，旧头像记录吊销并物理删除。
+        传空文件视为移除头像。
+        本人可更换自己的头像（任意角色，含 dev / teacher）；修改他人头像仍要求 `people.manage`。
+      operationId: updateEmployeeAvatar
+      x-permission: self_or_people.manage
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: JPG / PNG / WebP，建议 512×512，≤ 512KB
+      responses:
+        '200':
+          description: 头像已更新
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  avatar:
+                    type: string
+                    nullable: true
+                    description: 头像 URL；移除头像时为 null
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # 内部资源路由：Employee.avatar 返回的 URL 直接指向这里。
+  # 不在业务动作清单内，但契约需要声明，否则前端无法得知 avatar 字段如何取图。
+  /api/v1/avatars/{name}:
+    get:
+      tags: [人员]
+      summary: 读取头像图片（内部资源）
+      description: |
+        `GET /employees/{id}` 与登录返回的 `avatar` 是一个相对 URL，浏览器用 `<img src>` 直接加载，
+        同源请求会自动携带会话 Cookie，因此这里仍然要求有效登录态。
+        只接受落盘时生成的 UUID 文件名（含扩展名），任何路径分隔符或 `..` 直接 404。
+      operationId: getAvatarImage
+      parameters:
+        - name: name
+          in: path
+          required: true
+          description: 落盘文件名（UUID + 扩展名）
+          schema:
+            type: string
+            pattern: '^[A-Za-z0-9._-]+$'
+      responses:
+        '200':
+          description: 图片二进制
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/webp:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ────────────────────────────── 审批 ──────────────────────────────
+  /api/v1/applications:
+    get:
+      tags: [审批]
+      summary: 申请单列表
+      description: |
+        三个页签对应不同数据范围，**服务端负责裁剪**：
+        - `mine`：`applicant_id = 当前用户`
+        - `inbox`：`status = 待审批` 且 `applicant_id != 当前用户`，且落在 `approval.review` 的范围内（manager 仅本部门）
+        - `records`：已终结（`已通过|已驳回|已撤回`）且落在审批范围内
+        `applicant_id` 可选，用于员工详情抽屉查某人的请假记录（此时仍受数据范围约束）。
+      operationId: listApplications
+      x-permission: approval.review
+      parameters:
+        - name: tab
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [mine, inbox, records]
+            default: mine
+        - name: status
+          in: query
+          description: 按状态过滤（`mine` 页签使用）
+          schema:
+            $ref: '#/components/schemas/ApplicationStatus'
+        - name: applicant_id
+          in: query
+          description: 指定申请人（员工详情抽屉用）
+          schema:
+            type: integer
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: 分页申请单列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApplicationList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [审批]
+      summary: 新建申请单（提交 / 存草稿）
+      description: |
+        `submit=true` 直接进入待审批；`false` 存为草稿。服务端负责：
+        - 校验类型、日期区间（`end >= start`）、事由至少 2 字；
+        - 计算 `days`（含首尾自然日）；
+        - 生成 `code`：`LV` + 提交日 `YYYYMMDD` + 当日三位流水（取未被占用的最小流水，保证唯一）；
+        - 提交时写入 timeline 的"提交申请"节点。草稿不占编号，提交时才生成。
+      operationId: createApplication
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApplicationInput'
+      responses:
+        '201':
+          description: 已创建（草稿或待审批）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Application'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          description: 业务校验不通过（`INVALID_DATE_RANGE` / `REASON_TOO_SHORT`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/applications/{id}:
+    parameters:
+      - $ref: '#/components/parameters/PathId'
+    get:
+      tags: [审批]
+      summary: 申请单详情
+      description: 含完整 timeline（提交 / 修改草稿 / 撤回 / 通过 / 驳回），按时间正序。仅本人或有审批权者可见。
+      operationId: getApplication
+      responses:
+        '200':
+          description: 申请单
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Application'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [审批]
+      summary: 修改草稿
+      description: 仅 `草稿` 状态、仅申请人本人。修改后追加"修改草稿"节点。非草稿返回 `409 NOT_DRAFT`。
+      operationId: updateApplication
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApplicationInput'
+      responses:
+        '200':
+          description: 更新后的申请单
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Application'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    delete:
+      tags: [审批]
+      summary: 删除草稿
+      description: 仅 `草稿` 可删，物理删除并留审计。非草稿 `409 NOT_DRAFT`。
+      operationId: deleteApplication
+      responses:
+        '204':
+          description: 已删除
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/v1/applications/{id}/submit:
+    post:
+      tags: [审批]
+      summary: 提交草稿
+      description: |
+        草稿 → 待审批。重新按提交日生成 `code`（草稿保存日可能不是提交日），
+        移除 timeline 中的"保存草稿"，追加"提交申请"。状态不是草稿时 `409 NOT_DRAFT`。
+      operationId: submitApplication
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      responses:
+        '200':
+          description: 已提交
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Application'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          description: 草稿内容不满足提交条件（同 create 的校验）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/applications/{id}/withdraw:
+    post:
+      tags: [审批]
+      summary: 撤回申请
+      description: 仅 `待审批` 且仅申请人本人。撤回后进入 `已撤回` 并写 timeline。其他情况 `409 NOT_WITHDRAWABLE`。
+      operationId: withdrawApplication
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      responses:
+        '200':
+          description: 已撤回
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Application'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: 非本人撤回（`NOT_APPLICANT`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/v1/applications/{id}/decision:
+    post:
+      tags: [审批]
+      summary: 审批裁决（通过 / 驳回）
+      description: |
+        **自审必须 403**（`SELF_REVIEW_FORBIDDEN`）；越出 `approval.review` 数据范围同样 403。
+        仅 `待审批` 可裁决，已被处理返回 `409 ALREADY_DECIDED`。
+        驳回时 `comment` 必填（前端强制，服务端仍需兜底，缺失返回 `422 COMMENT_REQUIRED`）。
+        裁决后必须给申请人写一条通知（通知中心与顶栏角标依赖它）。
+      operationId: decideApplication
+      x-permission: approval.review
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [pass]
+              properties:
+                pass:
+                  type: boolean
+                  description: true 通过；false 驳回
+                comment:
+                  type: string
+                  maxLength: 200
+                  description: 审批意见；驳回时必填
+      responses:
+        '200':
+          description: 裁决后的申请单
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Application'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: 自审、或不在审批数据范围内（`SELF_REVIEW_FORBIDDEN` / `OUT_OF_SCOPE`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          description: 驳回未填意见（`COMMENT_REQUIRED`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  # ────────────────────────────── 任务 ──────────────────────────────
+  /api/v1/tasks:
+    get:
+      tags: [任务]
+      summary: 任务列表
+      description: |
+        `scope=mine` 返回 `assignee_id = 当前用户` 的任务；`scope=all` 按 `task.view.all` 的范围
+        （admin / gm 全部、manager 本部门）。无该权限的角色请求 `scope=all` 时退化为 `mine`，不报错。
+        **已离职员工的任务不再出现在范围列表中**（服务端过滤）。
+        `status` 为服务端派生的展示值：`progress>=100 → 已完成`；`due < 今天 且未完成 → 已逾期`；否则 `进行中`。
+      operationId: listTasks
+      x-permission: task.view.all
+      parameters:
+        - name: scope
+          in: query
+          schema:
+            type: string
+            enum: [mine, all]
+            default: mine
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/TaskStatus'
+        - $ref: '#/components/parameters/Keyword'
+        - name: assignee_id
+          in: query
+          schema:
+            type: integer
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: 分页任务列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [任务]
+      summary: 发布并指派任务
+      description: |
+        部门由被指派人档案推导，不接受前端传入。创建后必须给被指派人写一条"任务指派"通知。
+        `manager` 只能指派本部门员工（`x-permission: task.assign = department`），跨部门指派 403。
+      operationId: createTask
+      x-permission: task.assign
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TaskInput'
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Task'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: 被指派人不存在（`ASSIGNEE_NOT_FOUND`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/tasks/{id}:
+    get:
+      tags: [任务]
+      summary: 任务详情
+      description: 含 `reports` 上报记录（按时间正序）。仅任务相关方（被指派人 / 发布人 / 有范围权限者）可见。
+      operationId: getTask
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      responses:
+        '200':
+          description: 任务
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Task'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/tasks/{id}/reports:
+    parameters:
+      - $ref: '#/components/parameters/PathId'
+    get:
+      tags: [任务]
+      summary: 上报记录
+      description: 按时间正序，供任务详情抽屉的时间线渲染。
+      operationId: listTaskReports
+      responses:
+        '200':
+          description: 上报记录
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/TaskReport'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags: [任务]
+      summary: 上报进度
+      description: |
+        **仅被指派人可上报**（`assignee_id != 当前用户` → `403 NOT_ASSIGNEE`），服务端独立校验，
+        不依赖前端隐藏按钮。`progress` 截断到 0–100；与当前值不同才写一条上报记录并更新 `last_report_at`。
+        达到 100 时置为已完成，并给发布人写一条"任务完成"通知。
+      operationId: createTaskReport
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TaskReportInput'
+      responses:
+        '200':
+          description: 上报后的任务
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Task'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: 非被指派人（`NOT_ASSIGNEE`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ────────────────────────────── 公告 ──────────────────────────────
+  /api/v1/notices:
+    get:
+      tags: [公告]
+      summary: 公告列表
+      description: |
+        排序：置顶优先，其余按发布时间倒序。`unread` 是**按当前用户**的已读状态，`unread_count` 为未读总数
+        （顶栏通知角标用）。`?open=<id>` 的直达阅读由前端调详情后本地标记，不需要单独接口。
+      operationId: listNotices
+      parameters:
+        - name: type
+          in: query
+          schema:
+            $ref: '#/components/schemas/NoticeType'
+        - $ref: '#/components/parameters/Keyword'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: 分页公告列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NoticeList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [公告]
+      summary: 发布公告
+      description: 发布者取当前用户，部门取当前用户部门。发布后进入所有用户的通知中心（未读）。
+      operationId: createNotice
+      x-permission: notice.publish
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NoticeInput'
+      responses:
+        '201':
+          description: 已发布
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Notice'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/notices/read-all:
+    post:
+      tags: [公告]
+      summary: 全部标记已读
+      description: 把当前用户可见的全部公告置为已读。注意该路径必须优先于 `/notices/{id}` 匹配。
+      operationId: readAllNotices
+      responses:
+        '204':
+          description: 已全部标记
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/notices/{id}:
+    parameters:
+      - $ref: '#/components/parameters/PathId'
+    delete:
+      tags: [公告]
+      summary: 撤回公告
+      description: 物理删除或软删除均可（列表不再出现），必须留审计。发布者本人或 admin / gm 可撤回。
+      operationId: revokeNotice
+      x-permission: notice.publish
+      responses:
+        '204':
+          description: 已撤回
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/notices/{id}/pin:
+    patch:
+      tags: [公告]
+      summary: 置顶 / 取消置顶
+      operationId: pinNotice
+      x-permission: notice.publish
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [pinned]
+              properties:
+                pinned:
+                  type: boolean
+      responses:
+        '200':
+          description: 更新后的公告
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Notice'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/notices/{id}/read:
+    post:
+      tags: [公告]
+      summary: 标记单条已读
+      description: 幂等，重复调用返回 `204`。
+      operationId: readNotice
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      responses:
+        '204':
+          description: 已标记
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ────────────────────────────── 通知 ──────────────────────────────
+  /api/v1/notifications:
+    get:
+      tags: [通知]
+      summary: 通知中心（P1）
+      description: |
+        前端 30s 轮询。`kind` 覆盖任务指派、任务完成、审批结果、公告四类。
+        可以用 `since` 做增量拉取（服务端按 `id` 或 `at` 过滤），也可以每次返回最近 N 条由前端去重。
+        当前 mock 阶段的通知由各 store 派生，接通后统一收敛到本接口。
+      operationId: listNotifications
+      parameters:
+        - name: since
+          in: query
+          description: 只返回该时刻之后的通知（`YYYY-MM-DD HH:mm`）
+          schema:
+            type: string
+        - name: unread_only
+          in: query
+          schema:
+            type: boolean
+            default: false
+      responses:
+        '200':
+          description: 通知列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, unread_count]
+                properties:
+                  unread_count:
+                    type: integer
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Notification'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  # ────────────────────────────── 考勤 ──────────────────────────────
+  /api/v1/attendance/mine:
+    get:
+      tags: [考勤]
+      summary: 个人月度签到
+      description: |
+        返回某人某月的逐日记录与汇总。`days` 必须覆盖整月（含周末与未来日期），前端直接按它渲染日历，
+        因此不要只返回有记录的日子：
+        - `state=future` 未来日期；`rest` 周末；`miss` 工作日无卡；`ok` 已签到。
+        - `summary` 只统计**已过去的工作日**（不含未来与周末），`rate` 为整数百分比。
+      operationId: getMyAttendance
+      parameters:
+        - name: month
+          in: query
+          description: 月份 `YYYY-MM`，缺省为当月
+          schema:
+            type: string
+            pattern: '^\d{4}-\d{2}$'
+        - name: emp_id
+          in: query
+          description: 有概览权限时可查他人（受数据范围约束），缺省为本人
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: 月度签到
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AttendanceMonth'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/attendance/check-in:
+    post:
+      tags: [考勤]
+      summary: 当日签到
+      description: |
+        `(emp_id, date)` 唯一。重复签到返回 `409 ALREADY_CHECKED_IN`（前端有同样提示）。
+        时间由服务端生成，不接受前端传入；写入后同步影响概览与统计。
+      operationId: checkIn
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note:
+                  type: string
+                  maxLength: 100
+      responses:
+        '201':
+          description: 签到成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AttendanceDay'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: 今日已签到（`ALREADY_CHECKED_IN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/attendance/overview:
+    get:
+      tags: [考勤]
+      summary: 签到概览（某日名册）
+      description: |
+        范围由 `attendance.overview` 决定：admin / gm / hr 全局，manager 本部门，无权限者 403。
+        名册只含当日已入职且未离职的员工。`view` 只影响返回集合，`stats` 始终按全量名册计算。
+      operationId: getAttendanceOverview
+      x-permission: attendance.overview
+      parameters:
+        - name: date
+          in: query
+          description: 日期格式 YYYY-MM-DD，缺省为今天
+          schema:
+            type: string
+        - name: dept_id
+          in: query
+          schema:
+            type: integer
+        - name: view
+          in: query
+          schema:
+            type: string
+            enum: [all, signed, unsigned]
+            default: all
+        - $ref: '#/components/parameters/Keyword'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: 名册与概览数字
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AttendanceOverview'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  # ────────────────────────────── 统计 ──────────────────────────────
+  /api/v1/stats/attendance:
+    get:
+      tags: [统计]
+      summary: 考勤趋势与出勤率
+      description: |
+        `range` 支持 `14` / `30`（天）或 `month`（当月）。`series` 必须按日期升序且**包含无数据的周末**
+        （`signed=0`），前端按固定点位画折线，缺失点会导致曲线错位。
+      operationId: getAttendanceStats
+      x-permission: stats.view
+      parameters:
+        - name: range
+          in: query
+          schema:
+            type: string
+            enum: ['14', '30', 'month']
+            default: '14'
+        - name: dept_id
+          in: query
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: 考勤统计
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatsAttendance'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/stats/departments:
+    get:
+      tags: [统计]
+      summary: 部门人数分布
+      description: 供环形图与部门排行使用，按人数降序。`manager` 只返回本部门一行。
+      operationId: getDepartmentStats
+      x-permission: stats.view
+      responses:
+        '200':
+          description: 部门人数
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatsDepartments'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/stats/attendance-abnormal:
+    get:
+      tags: [统计]
+      summary: 打卡异常
+      description: 某日的迟到 / 缺卡汇总，按次数降序。`type` ∈ 迟到 / 缺卡。
+      operationId: getAbnormalStats
+      x-permission: stats.view
+      parameters:
+        - name: date
+          in: query
+          schema:
+            type: string
+        - name: dept_id
+          in: query
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: 异常统计
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatsAbnormal'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/stats/tasks:
+    get:
+      tags: [统计]
+      summary: 任务完成情况
+      description: |
+        `avg_rate` 为平均进度（0–100 整数）。`status` 三项之和等于 `total`，包含派生的"已逾期"。
+        `by_dept` 按部门给出完成率百分比。
+      operationId: getTaskStats
+      x-permission: stats.view
+      parameters:
+        - name: dept_id
+          in: query
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: 任务统计
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatsTasks'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/stats/applications:
+    get:
+      tags: [统计]
+      summary: 申请与审批统计
+      description: |
+        `pass_rate` = 已通过 / (已通过 + 已驳回)，整数百分比；`leave_days` 为已通过申请的天数总和。
+        `by_type` 覆盖五类请假（无数据补 0），`by_status` 覆盖全部五种状态。
+      operationId: getApplicationStats
+      x-permission: stats.view
+      parameters:
+        - name: dept_id
+          in: query
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: 申请统计
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatsApplications'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/stats/monthly:
+    get:
+      tags: [统计]
+      summary: 月度汇总
+      description: |
+        `rate` 与 `prev_rate` 为出勤率百分比（保留一位小数），`diff` = `rate - prev_rate`。
+        `weekly` 按周给出出勤率，用于月度柱状对比。
+      operationId: getMonthlyStats
+      x-permission: stats.view
+      parameters:
+        - name: month
+          in: query
+          description: 月份格式 YYYY-MM，缺省当月
+          schema:
+            type: string
+            pattern: '^\d{4}-\d{2}$'
+      responses:
+        '200':
+          description: 月度统计
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatsMonthly'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  # ────────────────────────────── 资料库 ──────────────────────────────
+  /api/v1/files:
+    get:
+      tags: [资料库]
+      summary: 文件列表
+      description: |
+        `cat` 为分类（文件夹名），缺省全部。关键字匹配文件名与上传人。
+        `tags` / `refs` 是关联星系与关系洞察的数据来源，**必须返回**（上传的新文件可为空数组）。
+        `refs` 为被引用文件 id 列表。
+      operationId: listFiles
+      parameters:
+        - name: cat
+          in: query
+          schema:
+            type: string
+        - $ref: '#/components/parameters/Keyword'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: 分页文件列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FileList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [资料库]
+      summary: 上传文件
+      description: |
+        `multipart/form-data`。校验（全部由服务端复核，不信任前端结论）：
+        - 扩展名白名单 18 类：pdf doc docx xls xlsx ppt pptx txt md csv png jpg jpeg webp gif zip 7z mp4
+        - 单文件 ≤ 20MB；文件非空；原始文件名合法（不含 `< > : " / \ | ? *` 与控制字符、不以点或空格结尾、≤ 255 字符）
+        - MIME 声明与魔数嗅探一致
+        落盘用 UUID 文件名，原始文件名只存库；容量超限返回 `409 CAPACITY_EXCEEDED`。
+      operationId: uploadFile
+      x-permission: files.manage
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, category]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                category:
+                  type: string
+                  description: 目标分类名，须存在于 `/files/summary` 的 folders 中
+      responses:
+        '201':
+          description: 上传成功，返回落库后的元数据
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FileRecord'
+        '400':
+          description: 类型 / 大小 / 文件名不合法（`UNSUPPORTED_TYPE` / `FILE_TOO_LARGE` / `INVALID_FILENAME`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/v1/files/summary:
+    get:
+      tags: [资料库]
+      summary: 容量水位与分类清单
+      description: |
+        `pct` 保留一位小数。`level`：`ok` < 80%，`warn` ≥ 80%，`danger` ≥ 90%（admin 工作台据此告警）。
+        `folders` 同时是资料库的分类页签、上传目标与全息文件夹环的数据源，`updated` 为该分类最新文件的日期。
+      operationId: getFileSummary
+      responses:
+        '200':
+          description: 容量与分类
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FileSummary'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/files/graph:
+    get:
+      tags: [资料库]
+      summary: 资料关联图谱
+      description: |
+        由文件的 `tags` / `refs` 推导节点与连边，供关联星系与关系洞察使用。
+        `edges[].w` 为 0–1 的关联强度，`label` 是可读的关系名（如"引用同一需求"）。
+        若前端改为本地建图，本接口可延后（P2）。
+      operationId: getFileGraph
+      responses:
+        '200':
+          description: 图谱
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FileGraph'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/files/{id}/raw:
+    get:
+      tags: [资料库]
+      summary: 下载文件（鉴权）
+      description: |
+        二进制流，`Content-Disposition: attachment; filename*=UTF-8''...`。
+        必须经会话校验，禁止可猜测的裸链；每次下载留审计。
+      operationId: downloadFile
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      responses:
+        '200':
+          description: 文件内容
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+              description: 附件下载头，文件名需按 RFC 5987 编码
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/files/{id}:
+    delete:
+      tags: [资料库]
+      summary: 删除文件
+      description: |
+        权限：需 `files.manage`，且只能是本人上传的文件；admin / hr 可删他人文件（`403 NOT_FILE_OWNER`）。
+        删除后释放容量并物理删除落盘文件，留审计（含原上传人）。
+      operationId: deleteFile
+      x-permission: files.manage
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      responses:
+        '204':
+          description: 已删除
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/folders:
+    post:
+      tags: [资料库]
+      summary: 新建分类文件夹
+      description: |
+        名称 1–40 字，按 NFKC 归一化后不区分大小写判重；`all` 为保留名。
+        重名返回 `409 FOLDER_NAME_TAKEN`。仅 admin / gm / hr 可建。
+      operationId: createFolder
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 40
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FolderSummary'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  # ────────────────────────────── 审计 ──────────────────────────────
+  /api/v1/logs:
+    get:
+      tags: [审计]
+      summary: 操作日志
+      description: |
+        只读。按时间倒序。`domain` ∈ `auth|org|task|approval|system`；关键字匹配操作人 / 操作内容 / IP。
+        仅 admin（`logs.view`）可访问。日志由服务端在业务接口内写入，**不提供任何写入接口**。
+      operationId: listLogs
+      x-permission: logs.view
+      parameters:
+        - name: domain
+          in: query
+          schema:
+            $ref: '#/components/schemas/LogDomain'
+        - $ref: '#/components/parameters/Keyword'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: 分页日志
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LogList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  # ────────────────────────────── 搜索 ──────────────────────────────
+  /api/v1/search:
+    get:
+      tags: [搜索]
+      summary: 全局搜索
+      description: |
+        顶栏搜索，跨员工 / 任务 / 公告聚合，**每组最多 4 条**（前端下拉的固定容量）。
+        必须按当前角色的数据范围裁剪：无 `people.view` 时 `employees` 返回空数组且 `employees_allowed=false`。
+        空关键字返回三个空数组，不报错。
+      operationId: search
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+            maxLength: 64
+      responses:
+        '200':
+          description: 搜索结果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchResult'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  # ────────────────────────────── 运维 ──────────────────────────────
+  /api/v1/system/reset-demo:
+    post:
+      tags: [运维]
+      summary: 重置演示数据（P2）
+      description: |
+        仅 admin 可调。把员工、部门、申请、公告、任务、考勤、文件、日志与自建文件夹恢复为初始示例数据，
+        **保留当前账号的口令与个人偏好**。生产演示可关闭此开关（`404`）。
+      operationId: resetDemoData
+      x-permission: accounts.manage
+      responses:
+        '204':
+          description: 已重置
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: 该环境已禁用重置功能
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: eims_sid
+      description: HttpOnly 会话 Cookie，登录接口下发，登出或改密后吊销
+
+  parameters:
+    PathId:
+      name: id
+      in: path
+      required: true
+      description: 资源 id
+      schema:
+        type: integer
+        minimum: 1
+    Keyword:
+      name: keyword
+      in: query
+      description: 关键字（服务端做大小写不敏感匹配）
+      schema:
+        type: string
+        maxLength: 64
+    Page:
+      name: page
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    PageSize:
+      name: page_size
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 10
+
+  responses:
+    BadRequest:
+      description: 请求参数格式错误（`BAD_REQUEST`）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Unauthorized:
+      description: 未登录或会话已失效（`UNAUTHENTICATED`）；前端据此跳回登录页
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Forbidden:
+      description: 无权访问或越出数据范围（`FORBIDDEN` / `OUT_OF_SCOPE`）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotFound:
+      description: 资源不存在（`NOT_FOUND`）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Conflict:
+      description: 与当前状态冲突（如重名、非草稿、已处理、部门非空）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    TooManyRequests:
+      description: 登录失败次数超限，账号锁定中
+      headers:
+        Retry-After:
+          description: 剩余锁定秒数
+          schema:
+            type: integer
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+  schemas:
+    # ── 通用 ──
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          $ref: '#/components/schemas/Error'
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          description: 机器可读错误码，大写下划线（如 `DEPT_NOT_EMPTY`）
+          example: DEPT_NOT_EMPTY
+        message:
+          type: string
+          description: 可直接展示给用户的中文文案
+          example: 该部门下仍有 3 名员工，禁止删除
+        details:
+          type: object
+          nullable: true
+          additionalProperties: true
+          description: '附加上下文，如 { "count": 3 }'
+
+    Role:
+      type: string
+      description: 角色编码（PRD §3.1）
+      enum: [admin, gm, manager, hr, finance, dev, teacher]
+    EmployeeState:
+      type: string
+      description: 在职状态；`离职` 为软删除
+      enum: [在职, 试用期, 离职]
+    AccountState:
+      type: string
+      description: 账号启用状态
+      enum: [enabled, disabled]
+    ApplicationStatus:
+      type: string
+      description: 申请单状态机：草稿 ─提交→ 待审批 ─通过/驳回→ 已通过/已驳回；待审批 ─撤回→ 已撤回
+      enum: [草稿, 待审批, 已通过, 已驳回, 已撤回]
+    LeaveType:
+      type: string
+      description: 申请类型
+      enum: [年假, 事假, 病假, 串休, 婚假, 其他]
+    TaskStatus:
+      type: string
+      description: 任务展示状态；`已逾期` 为派生值（截止已过且未完成）
+      enum: [进行中, 已完成, 已逾期]
+    NoticeType:
+      type: string
+      description: 公告类型
+      enum: [通知, 公告, 制度, 活动]
+    LogDomain:
+      type: string
+      description: 日志业务域
+      enum: [auth, org, task, approval, system]
+
+    # ── 认证 ──
+    LoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username:
+          type: string
+          maxLength: 32
+        password:
+          type: string
+          format: password
+          maxLength: 128
+        remember:
+          type: boolean
+          default: false
+          description: 勾选"记住登录状态"→ Cookie 持久化（最长 12h）；否则为会话 Cookie
+    User:
+      type: object
+      required: [id, name, role, role_label, dept_name, position, username]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        role:
+          $ref: '#/components/schemas/Role'
+        role_label:
+          type: string
+          example: 部门经理
+        dept_name:
+          type: string
+          example: 技术部
+        position:
+          type: string
+          example: 研发经理
+        username:
+          type: string
+        avatar:
+          type: string
+          nullable: true
+          description: 头像 URL；未设置时为 null（前端按空串处理）
+    LoginResponse:
+      type: object
+      required: [user, must_change_pwd]
+      properties:
+        user:
+          $ref: '#/components/schemas/User'
+        must_change_pwd:
+          type: boolean
+          description: true 时前端弹出不可关闭的强制改密弹窗
+    ChangePasswordRequest:
+      type: object
+      required: [old_password, new_password]
+      properties:
+        old_password:
+          type: string
+          format: password
+        new_password:
+          type: string
+          format: password
+          minLength: 8
+          maxLength: 128
+
+    # ── 个人偏好 ──
+    Preferences:
+      type: object
+      properties:
+        dashboard:
+          $ref: '#/components/schemas/DashboardPrefs'
+        theme:
+          $ref: '#/components/schemas/ThemePrefs'
+    DashboardPrefs:
+      type: object
+      properties:
+        preset:
+          type: string
+          description: 布局预设
+          enum: [balanced, focus, library]
+          default: balanced
+        hidden:
+          type: array
+          description: 隐藏的小组件 id
+          items:
+            type: string
+        sizes:
+          type: object
+          description: 小组件尺寸档，键为小组件 id，值为 `compact|wide|tall`
+          additionalProperties:
+            type: string
+    ThemePrefs:
+      type: object
+      properties:
+        preset:
+          type: string
+          description: 6 套深色预设之一，或 `custom` 自定义强调色
+          default: aurora
+        custom:
+          $ref: '#/components/schemas/CustomColor'
+        glass:
+          type: number
+          format: float
+          minimum: 0.5
+          maximum: 1.5
+          default: 1
+          description: 玻璃浓度
+        radius:
+          type: string
+          enum: [sm, std, lg]
+          default: std
+          description: 圆角三档
+    CustomColor:
+      type: object
+      nullable: true
+      description: 仅 `preset=custom` 时有值；两个端点均为 `#RRGGBB`
+      required: [from, to]
+      properties:
+        from:
+          type: string
+          pattern: '^#[0-9A-Fa-f]{6}$'
+        to:
+          type: string
+          pattern: '^#[0-9A-Fa-f]{6}$'
+
+    # ── 工作台 ──
+    DashboardSummary:
+      type: object
+      required: [headcount, my_tasks, approvals, attendance]
+      properties:
+        headcount:
+          type: object
+          description: 员工总数（编制口径 + 在册人数）
+          required: [planned, active]
+          properties:
+            planned:
+              type: integer
+              example: 32
+            active:
+              type: integer
+              description: 在职 + 试用期
+              example: 12
+        my_tasks:
+          type: object
+          required: [total, active]
+          properties:
+            total:
+              type: integer
+            active:
+              type: integer
+              description: progress < 100 的条数
+        approvals:
+          type: object
+          required: [pending, month_leave]
+          properties:
+            pending:
+              type: integer
+              description: 待我审批（已排除本人提交）
+            month_leave:
+              type: integer
+              description: 本月请假申请条数（按提交时间落在当月）
+        attendance:
+          type: object
+          required: [checked, total]
+          properties:
+            checked:
+              type: integer
+            total:
+              type: integer
+            my_checkin_at:
+              type: string
+              nullable: true
+              pattern: '^\d{2}:\d{2}$'
+              description: 本人今日签到时间，未签到为 null
+        capacity:
+          type: object
+          nullable: true
+          description: 仅 admin 返回，其他角色为 null
+          properties:
+            used_bytes:
+              type: integer
+            total_bytes:
+              type: integer
+            pct:
+              type: number
+              format: float
+            level:
+              type: string
+              enum: [ok, warn, danger]
+
+    # ── 组织 ──
+    Department:
+      type: object
+      required: [id, name, count, planned]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+          example: 技术部
+        count:
+          type: integer
+          description: 在职 + 试用期人数（不含离职）
+        planned:
+          type: boolean
+          description: true 表示使用编制数口径，count 不随档案增删浮动
+        location:
+          type: string
+          example: B 座 5F
+        duty:
+          type: string
+          example: 产品研发、系统运维与技术支持
+        leader:
+          type: string
+          example: 林岸
+    DepartmentInput:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 32
+        location:
+          type: string
+          maxLength: 64
+        duty:
+          type: string
+          maxLength: 200
+        leader:
+          type: string
+          maxLength: 32
+
+    # ── 人员 ──
+    HistoryEntry:
+      type: object
+      required: [at, text]
+      properties:
+        at:
+          type: string
+          description: 发生日期 `YYYY-MM-DD`
+          pattern: '^\d{4}-\d{2}-\d{2}$'
+        text:
+          type: string
+          example: 部门由 技术部 调整为 市场部
+    Employee:
+      type: object
+      required: [id, name, role, role_label, dept, position, state, hired, account_state]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        role:
+          $ref: '#/components/schemas/Role'
+        role_label:
+          type: string
+        dept_id:
+          type: integer
+          nullable: true
+        dept:
+          type: string
+          description: 部门名（列表按名称筛选与展示，改名时由服务端级联维护）
+        position:
+          type: string
+        state:
+          $ref: '#/components/schemas/EmployeeState'
+        hired:
+          type: string
+          description: 入职日期 `YYYY-MM-DD`
+          pattern: '^\d{4}-\d{2}-\d{2}$'
+        username:
+          type: string
+          nullable: true
+          description: 未配置登录账号时为 null
+        phone:
+          type: string
+          nullable: true
+          description: 无 `people.manage` 权限时脱敏为 `138****6621`
+        email:
+          type: string
+          nullable: true
+        avatar:
+          type: string
+          nullable: true
+          description: 头像 URL
+        account_state:
+          $ref: '#/components/schemas/AccountState'
+        must_change_pwd:
+          type: boolean
+          description: 首次登录须改密
+        history:
+          type: array
+          description: 入职记录；仅详情接口返回
+          items:
+            $ref: '#/components/schemas/HistoryEntry'
+    EmployeeList:
+      type: object
+      required: [total, items]
+      properties:
+        total:
+          type: integer
+          description: 筛选后的总条数
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Employee'
+    EmployeeCreateInput:
+      type: object
+      required: [name, dept_id, role, hired]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 32
+        phone:
+          type: string
+          maxLength: 20
+        email:
+          type: string
+          format: email
+        dept_id:
+          type: integer
+        position:
+          type: string
+          maxLength: 32
+        role:
+          $ref: '#/components/schemas/Role'
+        state:
+          $ref: '#/components/schemas/EmployeeState'
+        hired:
+          type: string
+          pattern: '^\d{4}-\d{2}-\d{2}$'
+        username:
+          type: string
+          maxLength: 32
+          description: 填写则创建登录账号；`password` 随之必填
+        password:
+          type: string
+          format: password
+          minLength: 8
+          maxLength: 128
+        must_change_pwd:
+          type: boolean
+          default: true
+    EmployeeUpdateInput:
+      type: object
+      description: 全部字段可选；未提供的字段保持不变
+      properties:
+        name:
+          type: string
+          maxLength: 32
+        phone:
+          type: string
+          maxLength: 20
+        email:
+          type: string
+        dept_id:
+          type: integer
+        position:
+          type: string
+        role:
+          $ref: '#/components/schemas/Role'
+        state:
+          $ref: '#/components/schemas/EmployeeState'
+        hired:
+          type: string
+          pattern: '^\d{4}-\d{2}-\d{2}$'
+
+    # ── 审批 ──
+    TimelineEntry:
+      type: object
+      required: [at, actor, action]
+      properties:
+        at:
+          type: string
+          description: 时刻 `YYYY-MM-DD HH:mm`
+          pattern: '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$'
+        actor:
+          type: string
+        action:
+          type: string
+          example: 提交申请
+          description: 提交申请 / 保存草稿 / 修改草稿 / 撤回申请 / 通过 / 驳回
+        comment:
+          type: string
+    Attachment:
+      type: object
+      nullable: true
+      description: 申请附件（走资料库上传后的引用）
+      required: [file_id, name]
+      properties:
+        file_id:
+          type: integer
+        name:
+          type: string
+        bytes:
+          type: integer
+    Application:
+      type: object
+      required: [id, applicant_id, applicant, dept, type, start, end, days, reason, status, created_at, timeline]
+      properties:
+        id:
+          type: integer
+        code:
+          type: string
+          nullable: true
+          description: 申请编号 `LV` + 提交日 `YYYYMMDD` + 三位流水；草稿为 null
+          example: LV20261207001
+        applicant_id:
+          type: integer
+        applicant:
+          type: string
+        dept:
+          type: string
+        type:
+          $ref: '#/components/schemas/LeaveType'
+        start:
+          type: string
+          pattern: '^\d{4}-\d{2}-\d{2}$'
+        end:
+          type: string
+          pattern: '^\d{4}-\d{2}-\d{2}$'
+        days:
+          type: integer
+          description: 含首尾的自然日天数，由服务端计算
+        reason:
+          type: string
+        attachment:
+          $ref: '#/components/schemas/Attachment'
+        status:
+          $ref: '#/components/schemas/ApplicationStatus'
+        created_at:
+          type: string
+          pattern: '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$'
+        submitted_at:
+          type: string
+          nullable: true
+          pattern: '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$'
+        approver:
+          type: string
+          nullable: true
+          description: 未裁决时为 null
+        comment:
+          type: string
+          description: 审批意见
+        decided_at:
+          type: string
+          nullable: true
+          pattern: '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$'
+        timeline:
+          type: array
+          items:
+            $ref: '#/components/schemas/TimelineEntry'
+    ApplicationList:
+      type: object
+      required: [total, items]
+      properties:
+        total:
+          type: integer
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Application'
+    ApplicationInput:
+      type: object
+      required: [type, start, end, reason]
+      properties:
+        type:
+          $ref: '#/components/schemas/LeaveType'
+        start:
+          type: string
+          pattern: '^\d{4}-\d{2}-\d{2}$'
+        end:
+          type: string
+          pattern: '^\d{4}-\d{2}-\d{2}$'
+          description: 不得早于 `start`
+        reason:
+          type: string
+          minLength: 2
+          maxLength: 500
+        attachment_id:
+          type: integer
+          nullable: true
+          description: 已上传附件的文件 id
+        submit:
+          type: boolean
+          default: true
+          description: true 直接提交（待审批）；false 存为草稿
+
+    # ── 任务 ──
+    TaskReport:
+      type: object
+      required: [at, progress]
+      properties:
+        at:
+          type: string
+          pattern: '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$'
+        progress:
+          type: integer
+          minimum: 0
+          maximum: 100
+        note:
+          type: string
+    Task:
+      type: object
+      required: [id, title, assignee_id, assignee, dept, publisher_id, publisher, start, due, progress, status]
+      properties:
+        id:
+          type: integer
+        title:
+          type: string
+        content:
+          type: string
+        assignee_id:
+          type: integer
+        assignee:
+          type: string
+        dept:
+          type: string
+          description: 由被指派人档案推导
+        publisher_id:
+          type: integer
+        publisher:
+          type: string
+        start:
+          type: string
+          pattern: '^\d{4}-\d{2}-\d{2}$'
+        due:
+          type: string
+          pattern: '^\d{4}-\d{2}-\d{2}$'
+        progress:
+          type: integer
+          minimum: 0
+          maximum: 100
+        status:
+          $ref: '#/components/schemas/TaskStatus'
+        note:
+          type: string
+        attachments:
+          type: array
+          items:
+            $ref: '#/components/schemas/Attachment'
+        created_at:
+          type: string
+          pattern: '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$'
+        last_report_at:
+          type: string
+          nullable: true
+          pattern: '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$'
+        reports:
+          type: array
+          description: 上报记录，按时间正序
+          items:
+            $ref: '#/components/schemas/TaskReport'
+    TaskList:
+      type: object
+      required: [total, items]
+      properties:
+        total:
+          type: integer
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Task'
+    TaskInput:
+      type: object
+      required: [title, assignee_id, start, due]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 100
+        content:
+          type: string
+          maxLength: 2000
+        assignee_id:
+          type: integer
+        start:
+          type: string
+          pattern: '^\d{4}-\d{2}-\d{2}$'
+        due:
+          type: string
+          pattern: '^\d{4}-\d{2}-\d{2}$'
+          description: 不得早于 `start`
+        note:
+          type: string
+          maxLength: 200
+        attachment_ids:
+          type: array
+          items:
+            type: integer
+    TaskReportInput:
+      type: object
+      required: [progress]
+      properties:
+        progress:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: 超出范围时服务端截断
+        note:
+          type: string
+          maxLength: 200
+
+    # ── 公告 ──
+    Notice:
+      type: object
+      required: [id, title, content, type, pinned, publisher, at, unread]
+      properties:
+        id:
+          type: integer
+        title:
+          type: string
+        content:
+          type: string
+        type:
+          $ref: '#/components/schemas/NoticeType'
+        pinned:
+          type: boolean
+        dept:
+          type: string
+        publisher:
+          type: string
+        at:
+          type: string
+          pattern: '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$'
+        unread:
+          type: boolean
+          description: 按当前用户计算
+    NoticeList:
+      type: object
+      required: [total, unread_count, items]
+      properties:
+        total:
+          type: integer
+        unread_count:
+          type: integer
+          description: 当前用户的未读公告总数（顶栏角标）
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Notice'
+    NoticeInput:
+      type: object
+      required: [title, content, type]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 100
+        content:
+          type: string
+          minLength: 1
+          maxLength: 5000
+        type:
+          $ref: '#/components/schemas/NoticeType'
+        pinned:
+          type: boolean
+          default: false
+
+    # ── 通知 ──
+    Notification:
+      type: object
+      required: [id, kind, title, ref_type, ref_id, at, read]
+      properties:
+        id:
+          type: integer
+        kind:
+          type: string
+          enum: [assigned, done, approved, rejected, notice]
+          description: 任务指派 / 任务完成 / 审批通过 / 审批驳回 / 新公告
+        title:
+          type: string
+        ref_type:
+          type: string
+          enum: [task, application, notice]
+        ref_id:
+          type: integer
+        at:
+          type: string
+          pattern: '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$'
+        read:
+          type: boolean
+
+    # ── 考勤 ──
+    AttendanceDay:
+      type: object
+      required: [date, future, state]
+      properties:
+        date:
+          type: string
+          pattern: '^\d{4}-\d{2}-\d{2}$'
+        day:
+          type: integer
+          description: 日（1–31），供日历格直接渲染
+        time:
+          type: string
+          nullable: true
+          pattern: '^\d{2}:\d{2}$'
+          description: 签到时刻；无记录为 null
+        future:
+          type: boolean
+        state:
+          type: string
+          enum: [ok, miss, rest, future]
+          description: 已签到 / 缺卡 / 休息日 / 未到
+    AttendanceSummary:
+      type: object
+      required: [workdays, signed, missed, late, rate]
+      properties:
+        workdays:
+          type: integer
+          description: 已过去的工作日数（不含周末与未来）
+        signed:
+          type: integer
+        missed:
+          type: integer
+        late:
+          type: integer
+          description: 签到时间晚于 09:00 的天数
+        rate:
+          type: integer
+          description: 签到率整数百分比
+    AttendanceMonth:
+      type: object
+      required: [month, summary, days]
+      properties:
+        month:
+          type: string
+          pattern: '^\d{4}-\d{2}$'
+        summary:
+          $ref: '#/components/schemas/AttendanceSummary'
+        days:
+          type: array
+          description: 覆盖整月每一天（含周末与未来）
+          items:
+            $ref: '#/components/schemas/AttendanceDay'
+    AttendanceOverview:
+      type: object
+      required: [date, stats, total, items]
+      properties:
+        date:
+          type: string
+          pattern: '^\d{4}-\d{2}-\d{2}$'
+        stats:
+          type: object
+          required: [total, checked, unsigned, rate]
+          properties:
+            total:
+              type: integer
+            checked:
+              type: integer
+            unsigned:
+              type: integer
+            rate:
+              type: integer
+        total:
+          type: integer
+          description: 按 `view` 过滤后的条数
+        items:
+          type: array
+          items:
+            type: object
+            required: [emp]
+            properties:
+              emp:
+                $ref: '#/components/schemas/Employee'
+              time:
+                type: string
+                nullable: true
+                pattern: '^\d{2}:\d{2}$'
+
+    # ── 统计 ──
+    StatsAttendance:
+      type: object
+      required: [series, avg_rate, latest]
+      properties:
+        series:
+          type: array
+          description: 按日期升序，包含无数据的周末（signed=0）
+          items:
+            type: object
+            required: [date, signed, total]
+            properties:
+              date:
+                type: string
+              signed:
+                type: integer
+              total:
+                type: integer
+        avg_rate:
+          type: number
+          format: float
+        latest:
+          type: object
+          properties:
+            date:
+              type: string
+            signed:
+              type: integer
+            total:
+              type: integer
+    StatsDepartments:
+      type: object
+      required: [total, items]
+      properties:
+        total:
+          type: integer
+        items:
+          type: array
+          items:
+            type: object
+            required: [name, headcount]
+            properties:
+              name:
+                type: string
+              headcount:
+                type: integer
+    StatsAbnormal:
+      type: object
+      required: [total, items]
+      properties:
+        total:
+          type: integer
+        items:
+          type: array
+          items:
+            type: object
+            required: [name, type, count]
+            properties:
+              name:
+                type: string
+              type:
+                type: string
+                enum: [迟到, 缺卡]
+              count:
+                type: integer
+    StatsTasks:
+      type: object
+      required: [total, done, overdue, avg_rate, status, by_dept]
+      properties:
+        total:
+          type: integer
+        done:
+          type: integer
+        overdue:
+          type: integer
+        avg_rate:
+          type: integer
+        status:
+          type: array
+          description: 三项之和等于 total
+          items:
+            type: object
+            properties:
+              label:
+                type: string
+                enum: [进行中, 已完成, 已逾期]
+              value:
+                type: integer
+        by_dept:
+          type: array
+          items:
+            type: object
+            properties:
+              name:
+                type: string
+              rate:
+                type: integer
+    StatsApplications:
+      type: object
+      required: [total, pending, decided, pass_rate, leave_days, by_type, by_status]
+      properties:
+        total:
+          type: integer
+        pending:
+          type: integer
+        decided:
+          type: integer
+        pass_rate:
+          type: integer
+        leave_days:
+          type: integer
+          description: 已通过申请的天数总和
+        by_type:
+          type: array
+          description: 覆盖五类请假，无数据补 0
+          items:
+            type: object
+            properties:
+              name:
+                type: string
+              v:
+                type: integer
+        by_status:
+          type: array
+          items:
+            type: object
+            properties:
+              name:
+                type: string
+              v:
+                type: integer
+    StatsMonthly:
+      type: object
+      required: [month, rate, prev_rate, diff, avg_present, avg_absent, weekly]
+      properties:
+        month:
+          type: string
+        rate:
+          type: number
+          format: float
+        prev_rate:
+          type: number
+          format: float
+        diff:
+          type: number
+          format: float
+        avg_present:
+          type: number
+          format: float
+        avg_absent:
+          type: number
+          format: float
+        weekly:
+          type: array
+          items:
+            type: object
+            properties:
+              label:
+                type: string
+                example: 第 1 周
+              rate:
+                type: number
+                format: float
+
+    # ── 资料库 ──
+    FileRecord:
+      type: object
+      required: [id, name, cat, bytes, owner_id, owner, at, tags, refs]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+          description: 原始文件名（落盘用 UUID，不回传）
+        cat:
+          type: string
+          description: 分类（文件夹名）
+        bytes:
+          type: integer
+        owner_id:
+          type: integer
+        owner:
+          type: string
+        at:
+          type: string
+          pattern: '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$'
+        tags:
+          type: array
+          description: 标签，关联星系与关系洞察的数据来源
+          items:
+            type: string
+        refs:
+          type: array
+          description: 被引用文件的 id
+          items:
+            type: integer
+    FileList:
+      type: object
+      required: [total, items]
+      properties:
+        total:
+          type: integer
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/FileRecord'
+    FolderSummary:
+      type: object
+      required: [id, name, count]
+      properties:
+        id:
+          oneOf:
+            - type: integer
+            - type: string
+          description: 系统分类为整数 id，自建文件夹为 `custom:<uuid>`
+        name:
+          type: string
+        count:
+          type: integer
+        updated:
+          type: string
+          description: 该分类最新文件的日期 `YYYY-MM-DD`
+    FileSummary:
+      type: object
+      required: [used_bytes, total_bytes, pct, level, folders]
+      properties:
+        used_bytes:
+          type: integer
+        total_bytes:
+          type: integer
+          example: 1073741824
+        pct:
+          type: number
+          format: float
+          description: 保留一位小数
+        level:
+          type: string
+          enum: [ok, warn, danger]
+          description: ok < 80%，warn ≥ 80%，danger ≥ 90%
+        folders:
+          type: array
+          items:
+            $ref: '#/components/schemas/FolderSummary'
+    FileGraph:
+      type: object
+      required: [nodes, edges]
+      properties:
+        nodes:
+          type: array
+          items:
+            $ref: '#/components/schemas/GraphNode'
+        edges:
+          type: array
+          items:
+            $ref: '#/components/schemas/GraphEdge'
+    GraphNode:
+      type: object
+      required: [id, name, cat]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        cat:
+          type: string
+    GraphEdge:
+      type: object
+      required: [source, target, w]
+      properties:
+        source:
+          type: integer
+        target:
+          type: integer
+        w:
+          type: number
+          format: float
+          minimum: 0
+          maximum: 1
+          description: 关联强度
+        label:
+          type: string
+          example: 引用同一需求
+
+    # ── 审计 ──
+    LogEntry:
+      type: object
+      required: [id, domain, actor, text, ip, at]
+      properties:
+        id:
+          type: integer
+        domain:
+          $ref: '#/components/schemas/LogDomain'
+        actor:
+          type: string
+        text:
+          type: string
+        ip:
+          type: string
+        at:
+          type: string
+          pattern: '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$'
+    LogList:
+      type: object
+      required: [total, items]
+      properties:
+        total:
+          type: integer
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/LogEntry'
+
+    # ── 搜索 ──
+    SearchResult:
+      type: object
+      required: [employees, employees_allowed, tasks, notices]
+      properties:
+        employees_allowed:
+          type: boolean
+          description: 当前角色是否有 `people.view`；false 时前端不渲染员工分组
+        employees:
+          type: array
+          maxItems: 4
+          items:
+            $ref: '#/components/schemas/Employee'
+        tasks:
+          type: array
+          maxItems: 4
+          items:
+            $ref: '#/components/schemas/Task'
+        notices:
+          type: array
+          maxItems: 4
+          items:
+            $ref: '#/components/schemas/Notice'
+

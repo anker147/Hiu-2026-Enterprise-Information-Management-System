@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, reactive } from 'vue';
+import { ref, computed, reactive, onMounted } from 'vue';
 import GlassCard from '../components/GlassCard.vue';
 import PaneSwitch from '../components/PaneSwitch.vue';
 import GlassButton from '../components/GlassButton.vue';
@@ -17,11 +17,18 @@ import { scopeOf } from '../lib/permissions';
 import { toDateInput, monthLabel, monthDates, addDays, addMonths, isWeekend } from '../lib/format';
 import { downloadCsv } from '../lib/csv';
 import { usePagination } from '../lib/pagination';
+import * as api from '../api/endpoints';
 
 /**
  * 统计分析（PRD §4.8）：左侧模块导航 + 右侧共用展示区，纯 SVG/CSS 图表。
  * 数据范围跟随 stats.view 的 scope：admin/gm/hr/finance 全局，manager 本部门，dev/teacher 为个人精简版。
- * mock 阶段由各 store 现算；接 API 后每个模块换成一组聚合接口的返回值（前端不做二次计算）。
+ * 聚合口径全部来自 /api/v1/stats/*（一次并行拉齐，前端只做排版与坐标换算）：
+ *   stats/attendance  → 签到序列 + 最近一日人次
+ *   stats/departments → 部门人数分布
+ *   stats/tasks       → 任务总数 / 完成率 / 状态分布 / 部门完成率
+ *   stats/applications→ 申请类型、状态、通过率与请假天数
+ *   stats/monthly     → 本月与上月签到率、日均出勤、按周汇总
+ * 明细表（任务 / 申请清单）仍取自对应 store，那是列表接口的数据，不是聚合结果。
  */
 const store = useAppStore();
 const org = useOrgStore();
@@ -29,6 +36,17 @@ const tasks = useTaskStore();
 const approvals = useApprovalStore();
 const attendance = useAttendanceStore();
 const toast = useToastStore();
+
+/* ===================== 聚合接口（唯一数据源） ===================== */
+const stats = reactive({
+  attendance: null, // { series: [{date,signed,total}], avg_rate, latest }
+  dept: null, // { total, items: [{name,headcount}] }
+  task: null, // { total, done, overdue, avg_rate, status[], by_dept[] }
+  app: null, // { total, pending, decided, pass_rate, leave_days, by_type[], by_status[] }
+  monthly: null, // { month, rate, prev_rate, diff, avg_present, avg_absent, weekly[] }
+});
+const statsLoading = ref(false);
+const range = ref('14');
 
 const TODAY = toDateInput();
 const THIS_MONTH = TODAY.slice(0, 7);
@@ -58,10 +76,10 @@ const scopedEmployees = computed(() => {
 /** 部门经理看本部门，其余范围角色看各部门 / 全员 */
 const deptWord = computed(() => (statScope.value === 'department' ? '本部门' : '各部门'));
 const pageSub = computed(() => {
-  if (isSelf.value) return `个人视图（${store.user?.role}）· 我的任务、申请与考勤（示例）`;
+  if (isSelf.value) return `个人视图（${store.user?.role}）· 我的任务、申请与考勤`;
   return statScope.value === 'department'
-    ? `部门视图（${store.user?.role}）· ${store.user?.deptName} · 数据聚合自后端接口（示例）`
-    : `全局视图（${store.user?.role}）· 数据聚合自后端接口（示例）`;
+    ? `部门视图（${store.user?.role}）· ${store.user?.deptName} · 聚合口径来自 /api/v1/stats`
+    : `全局视图（${store.user?.role}）· 聚合口径来自 /api/v1/stats`;
 });
 
 const scopeTabs = (deptOnly) => [
@@ -75,12 +93,18 @@ const scopeTabs = (deptOnly) => [
 const active = ref(isSelf.value ? 'task' : 'attendance');
 
 /* ===================== 签到序列（考勤类模块共用） ===================== */
+/** 服务端签到序列按日期索引（含周末，signed=0） */
+const seriesMap = computed(() => {
+  const map = new Map();
+  (stats.attendance?.series || []).forEach((s) => map.set(s.date, s));
+  return map;
+});
 /** 某天的应签到 / 实签人数；周末、未来日期与没有应签到人员的日期返回 null */
 function countDay(date) {
   if (isWeekend(date) || date > TODAY) return null;
-  const roster = attendance.rosterOn(date, scopedEmployees.value);
-  if (!roster.length) return null;
-  return { date, total: roster.length, signed: roster.filter((r) => r.time).length };
+  const day = seriesMap.value.get(date);
+  if (!day?.total) return null;
+  return { date, total: day.total, signed: day.signed };
 }
 const lastDays = (n) => Array.from({ length: n }, (_, i) => addDays(TODAY, i - (n - 1)));
 const round1 = (v) => Math.round(v * 10) / 10;
@@ -104,13 +128,15 @@ function buildLine(values, max = 100) {
 }
 
 /* ===================== 考勤统计（范围） ===================== */
-/** 最近一个有应签到名册的工作日（周末回看上一个工作日） */
+/** 最近一个有应签到名册的工作日：优先用服务端给的 latest，落周末则回看序列 */
 const latestDay = computed(() => {
+  const l = stats.attendance?.latest;
+  if (l?.date && !isWeekend(l.date) && l.date <= TODAY) return { date: l.date, total: l.total, signed: l.signed };
   for (let i = 0; i < 10; i += 1) {
     const c = countDay(addDays(TODAY, -i));
     if (c) return c;
   }
-  return { date: TODAY, total: 0, signed: 0 };
+  return l?.date ? { date: l.date, total: l.total, signed: l.signed } : { date: TODAY, total: 0, signed: 0 };
 });
 const totalStaff = computed(() => latestDay.value.total);
 const checkedToday = computed(() => latestDay.value.signed);
@@ -122,7 +148,6 @@ const ranges = [
   { key: '14', label: '近 14 天' },
   { key: '30', label: '近 30 天' },
 ];
-const range = ref('14');
 const rangeDays = computed(() => lastDays(Number(range.value)).map(countDay).filter(Boolean));
 const avgRate = computed(() => rateOf(rangeDays.value));
 const trendData = computed(() => lastDays(Number(range.value)).map((d) => countDay(d)?.signed ?? 0));
@@ -151,13 +176,8 @@ const myRecords = computed(() =>
 const RECORD_TAG = { 准时: 'tag-green', 迟到: 'tag-blue', 缺卡: 'tag-amber' };
 
 /* ===================== 部门人员统计（范围） ===================== */
-const deptStats = computed(() => {
-  const all = org.departments.map((d) => ({ name: d.name, v: d.count }));
-  if (statScope.value !== 'department') return all;
-  const own = all.filter((d) => d.name === store.user?.deptName);
-  // 经理所在部门不在部门表里（如直属管理部）时，按在册人数兜底
-  return own.length ? own : [{ name: store.user?.deptName || '本部门', v: org.headcount(store.user?.deptName) }];
-});
+/** 服务端已按 stats.view 的 scope 裁剪：manager 只返回本部门一行 */
+const deptStats = computed(() => (stats.dept?.items || []).map((d) => ({ name: d.name, v: d.headcount })));
 const DEPT_COLORS = computed(() => [C.blue, C.present, C.absent, C.purple]);
 const R = 52;
 const CIRC = 2 * Math.PI * R;
@@ -179,7 +199,7 @@ function donutOf(list, valueKey) {
   });
 }
 const donutSegs = computed(() => donutOf(deptStats.value.map((d, i) => ({ ...d, color: DEPT_COLORS.value[i % DEPT_COLORS.value.length] })), 'v'));
-const deptTotal = computed(() => deptStats.value.reduce((a, b) => a + b.v, 0));
+const deptTotal = computed(() => stats.dept?.total ?? deptStats.value.reduce((a, b) => a + b.v, 0));
 const deptRows = computed(() =>
   deptStats.value.map((d) => ({ ...d, pct: deptTotal.value ? Math.round((d.v / deptTotal.value) * 1000) / 10 : 0 })),
 );
@@ -273,30 +293,19 @@ const taskRows = computed(() => {
 });
 /** 明细表受 task.view.all 约束：hr / finance 只有聚合口径，不展示个人任务清单 */
 const canListTasks = computed(() => isSelf.value || scopeOf(store.user?.role, 'task.view.all') !== null);
-const taskStatus = computed(() =>
-  Object.keys(STATUS_COLOR.value).map((label) => ({ label, value: taskRows.value.filter((t) => tasks.statusOf(t) === label).length, color: STATUS_COLOR.value[label] })),
-);
-const taskDonut = computed(() => donutOf(taskStatus.value.filter((s) => s.value > 0), 'value'));
-const taskTotal = computed(() => taskRows.value.length);
-const taskDone = computed(() => taskRows.value.filter((t) => t.progress >= 100).length);
-/** 平均完成率 = 各项任务进度的均值 */
-const taskRate = computed(() => (taskTotal.value ? Math.round(taskRows.value.reduce((a, t) => a + Math.min(100, t.progress), 0) / taskTotal.value) : 0));
-const taskOverdue = computed(() => taskStatus.value.find((s) => s.label === '已逾期').value);
-/** 各部门完成率 = 部门内任务进度均值 */
-const taskDepts = computed(() => {
-  if (isSelf.value) return [];
-  const empOf = new Map(org.employees.map((e) => [e.id, e]));
-  const byDept = new Map();
-  taskRows.value.forEach((t) => {
-    const dept = empOf.get(t.assigneeId)?.dept || t.dept || '未分配';
-    const row = byDept.get(dept) || { name: dept, total: 0, done: 0, sum: 0 };
-    row.total += 1;
-    if (t.progress >= 100) row.done += 1;
-    row.sum += Math.min(100, t.progress);
-    byDept.set(dept, row);
-  });
-  return [...byDept.values()].map((r) => ({ ...r, rate: Math.round(r.sum / r.total) }));
+/** 状态分布、总数、完成率、逾期数全部取服务端聚合；明细表另用 taskRows */
+const taskStatus = computed(() => {
+  const list = stats.task?.status || [];
+  return list.map((s) => ({ label: s.label, value: s.value, color: STATUS_COLOR.value[s.label] || C.gray }));
 });
+const taskDonut = computed(() => donutOf(taskStatus.value.filter((s) => s.value > 0), 'value'));
+const taskTotal = computed(() => stats.task?.total ?? taskRows.value.length);
+const taskDone = computed(() => stats.task?.done ?? taskRows.value.filter((t) => t.progress >= 100).length);
+/** 平均完成率 = 服务端给出的 avg_rate（各项任务进度的均值） */
+const taskRate = computed(() => stats.task?.avg_rate ?? 0);
+const taskOverdue = computed(() => stats.task?.overdue ?? 0);
+/** 各部门完成率：服务端按部门算好的百分比 */
+const taskDepts = computed(() => (isSelf.value ? [] : (stats.task?.by_dept || []).map((d) => ({ name: d.name, rate: d.rate }))));
 const taskDeptMax = computed(() => Math.max(1, ...taskDepts.value.map((d) => d.rate)));
 /** 个人版：各项任务进度（最近截止的 6 项） */
 const myTaskBars = computed(() =>
@@ -322,17 +331,20 @@ const appRows = computed(() => {
 });
 /** 明细表受 approval.review 约束：hr / finance 只看聚合口径 */
 const canListApps = computed(() => isSelf.value || scopeOf(store.user?.role, 'approval.review') !== null);
-const countBy = (rows, key, colors) =>
-  Object.keys(colors).map((name) => ({ name, v: rows.filter((r) => r[key] === name).length, color: colors[name] })).filter((t) => t.v > 0);
-const appTypes = computed(() => countBy(appRows.value, 'type', TYPE_COLORS.value));
-const appStatus = computed(() => countBy(appRows.value, 'status', APP_STATUS_COLORS.value));
-const appDonut = computed(() => donutOf(appStatus.value.map((s) => ({ ...s, label: s.name, value: s.v })), 'value'));
+/** 类型 / 状态分布与通过率、请假天数全部取服务端聚合（无数据补 0 也由服务端保证） */
+const appTypes = computed(() =>
+  (stats.app?.by_type || []).map((t) => ({ name: t.name, v: t.v, color: TYPE_COLORS.value[t.name] || C.gray })),
+);
+const appStatus = computed(() =>
+  (stats.app?.by_status || []).map((s) => ({ name: s.name, v: s.v, color: APP_STATUS_COLORS.value[s.name] || C.gray })),
+);
+const appDonut = computed(() => donutOf(appStatus.value.filter((s) => s.v > 0).map((s) => ({ ...s, label: s.name, value: s.v })), 'value'));
 const appTypeMax = computed(() => Math.max(1, ...appTypes.value.map((t) => t.v)));
-const appTotal = computed(() => appRows.value.length);
-const appPending = computed(() => appRows.value.filter((a) => a.status === '待审批').length);
-const appDecided = computed(() => appRows.value.filter((a) => a.status === '已通过' || a.status === '已驳回').length);
-const appPassRate = computed(() => (appDecided.value ? Math.round((appRows.value.filter((a) => a.status === '已通过').length / appDecided.value) * 100) : 0));
-const appLeaveDays = computed(() => appRows.value.filter((a) => a.status === '已通过').reduce((a, b) => a + (b.days || 0), 0));
+const appTotal = computed(() => stats.app?.total ?? 0);
+const appPending = computed(() => stats.app?.pending ?? 0);
+const appDecided = computed(() => stats.app?.decided ?? 0);
+const appPassRate = computed(() => stats.app?.pass_rate ?? 0);
+const appLeaveDays = computed(() => stats.app?.leave_days ?? 0);
 const {
   page: appPage,
   pageList: appPageList,
@@ -354,21 +366,24 @@ const tabs = computed(() =>
 
 /* ===================== 月度汇总统计（范围） ===================== */
 const monthSeries = computed(() => monthDates(THIS_MONTH).map(countDay).filter(Boolean));
-const monthRate = computed(() => rateOf(monthSeries.value));
-const prevMonthRate = computed(() => rateOf(monthDates(addMonths(THIS_MONTH, -1)).map(countDay).filter(Boolean)));
-const monthDiff = computed(() => round1(monthRate.value - prevMonthRate.value));
+/** 本月 / 上月签到率、环比、日均出勤与缺勤全部取 stats/monthly（服务端保留一位小数） */
+const monthRate = computed(() => stats.monthly?.rate ?? rateOf(monthSeries.value));
+const prevMonthRate = computed(() => stats.monthly?.prev_rate ?? 0);
+const monthDiff = computed(() => stats.monthly?.diff ?? round1(monthRate.value - prevMonthRate.value));
 const avgPresent = computed(() => {
+  if (stats.monthly?.avg_present != null) return stats.monthly.avg_present;
   const s = monthSeries.value;
   return s.length ? round1(s.reduce((a, d) => a + d.signed, 0) / s.length) : 0;
 });
-const avgAbsent = computed(() => round1(Math.max(0, totalStaff.value - avgPresent.value)));
+const avgAbsent = computed(() => stats.monthly?.avg_absent ?? round1(Math.max(0, totalStaff.value - avgPresent.value)));
 const monthlyLine = computed(() => buildLine(lastDays(30).map((d) => countDay(d)?.signed ?? 0), trendMax.value));
 const monthX = computed(() => {
   const l = lastDays(30).map(mmdd);
   return [l[0], l[15], l[29]];
 });
-/** 按自然周（每月 1–7 / 8–14 …）汇总本月已过日期 */
+/** 按自然周（每月 1–7 / 8–14 …）汇总本月已过日期；周次与签到率优先取服务端 weekly */
 const weeklyRows = computed(() => {
+  const apiWeeks = stats.monthly?.weekly || [];
   const all = monthDates(THIS_MONTH);
   const out = [];
   for (let i = 0; i < all.length; i += 7) {
@@ -377,12 +392,13 @@ const weeklyRows = computed(() => {
     if (!days.length) continue;
     const total = days.reduce((a, d) => a + d.total, 0);
     const signed = days.reduce((a, d) => a + d.signed, 0);
+    const idx = i / 7;
     out.push({
-      week: `第 ${i / 7 + 1} 周`,
+      week: apiWeeks[idx]?.label || `第 ${idx + 1} 周`,
       range: `${mmdd(chunk[0])} ~ ${mmdd(chunk[chunk.length - 1])}`,
       present: round1(signed / days.length),
       absent: round1((total - signed) / days.length),
-      rate: round1((signed / total) * 100),
+      rate: apiWeeks[idx]?.rate ?? round1((signed / total) * 100),
     });
   }
   return out;
@@ -397,6 +413,36 @@ function exportReport() {
   ]);
   toast.success('月度汇总报表已导出');
 }
+
+/* ===================== 拉取聚合数据 ===================== */
+/** manager 只看本部门：把 dept_id 传给服务端，其余角色不传（服务端按权限自行裁剪） */
+const scopeDeptId = computed(() => {
+  if (statScope.value !== 'department') return undefined;
+  return org.departments.find((d) => d.name === store.user?.deptName)?.id;
+});
+
+async function loadStats() {
+  if (statsLoading.value) return;
+  statsLoading.value = true;
+  const deptId = scopeDeptId.value;
+  const scoped = deptId ? { dept_id: deptId } : undefined;
+  const [att, dep, tsk, app, mon] = await Promise.allSettled([
+    // 一次取 30 天：7 / 14 / 30 三档都从这条序列切片，月度趋势也复用它
+    api.stats.attendance({ range: '30', ...(scoped || {}) }),
+    api.stats.departments(),
+    api.stats.tasks(scoped),
+    api.stats.applications(scoped),
+    api.stats.monthly({ month: THIS_MONTH }),
+  ]);
+  if (att.status === 'fulfilled') stats.attendance = att.value;
+  if (dep.status === 'fulfilled') stats.dept = dep.value;
+  if (tsk.status === 'fulfilled') stats.task = tsk.value;
+  if (app.status === 'fulfilled') stats.app = app.value;
+  if (mon.status === 'fulfilled') stats.monthly = mon.value;
+  statsLoading.value = false;
+}
+
+onMounted(loadStats);
 </script>
 
 <template>

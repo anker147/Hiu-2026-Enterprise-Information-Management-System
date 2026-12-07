@@ -19,7 +19,6 @@ import { useFileStore, canDeleteFile } from '../stores/files';
 import { useLibraryStore, canCreateLibraryFolder } from '../stores/library';
 import { can } from '../lib/permissions';
 import { prefersReducedMotion } from '../lib/environment';
-import { fileLinks } from '../mock/data';
 import { fileKind } from '../lib/files';
 import { prettySize } from '../lib/format';
 import { usePagination } from '../lib/pagination';
@@ -52,6 +51,26 @@ const nameInput = ref(null);
 const cats = computed(() => ['all', ...folders.value.map((f) => f.name)]);
 const list = computed(() => fileStore.sorted);
 const usage = computed(() => fileStore.usage);
+
+/**
+ * 分类关联（给关联星系连线）：来源 GET /files/graph 的文件级关系，
+ * 按文件所属分类折叠成「分类 A — 分类 B」的权重，权重取各条边之和。
+ */
+const catOfFile = computed(() => new Map(library.graph.nodes.map((n) => [n.id, n.cat])));
+const fileLinks = computed(() => {
+  const pairs = new Map();
+  for (const edge of library.graph.edges) {
+    const a = catOfFile.value.get(edge.source);
+    const b = catOfFile.value.get(edge.target);
+    if (!a || !b || a === b) continue;
+    const key = a < b ? `${a}|${b}` : `${b}|${a}`;
+    const weight = Number(edge.w) || 1;
+    const hit = pairs.get(key);
+    if (hit) hit.w = Math.round((hit.w + weight) * 10) / 10;
+    else pairs.set(key, { a, b, w: weight, label: edge.label || '关联' });
+  }
+  return [...pairs.values()].sort((x, y) => y.w - x.w);
+});
 
 const docsByCat = computed(() => Object.fromEntries(folders.value.map((f) => [f.name,
   list.value.filter((x) => x.cat === f.name).slice(0, 2).map((x) => x.name.replace(/\.[a-z0-9]+$/i, '')),
@@ -108,7 +127,10 @@ function onDrop(e) {
   openUpload([...(e.dataTransfer?.files || [])]);
 }
 function download(f) {
-  toast.success(`下载「${f.name}」（mock）——待接 GET /api/v1/files/${f.id}/raw`);
+  fileStore.download(f).then(
+    () => toast.success(`已开始下载「${f.name}」`),
+    (err) => toast.error(err?.message || '下载失败'),
+  );
 }
 async function remove(f) {
   const own = f.ownerId === store.user?.id;

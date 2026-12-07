@@ -201,7 +201,9 @@ onUnmounted(() => {
   document.removeEventListener('visibilitychange', onVisibility);
 });
 
-const front = computed(() => props.folders[frontIndex.value] ?? props.folders[0]);
+/** 空占位：分类尚未加载（换号清理 / 新库为空）时读出面板仍要有完整结构，否则模板取 front.id 会报错 */
+const EMPTY_FOLDER = { id: 'empty', name: '暂无分类', count: 0, icon: 'folder', colorA: '', colorB: '', colorC: '', updated: '' };
+const front = computed(() => props.folders[frontIndex.value] ?? props.folders[0] ?? EMPTY_FOLDER);
 </script>
 
 <template>

@@ -1,0 +1,32 @@
+[package]
+name = "eims-backend"
+version = "0.1.0"
+edition = "2021"
+description = "Hiu EIMS 企业信息管理系统后端（Rust + Axum + SQLite）"
+
+[dependencies]
+axum = { version = "0.7", features = ["multipart"] }
+axum-extra = { version = "0.9", features = ["cookie"] }
+tokio = { version = "1", features = ["full"] }
+tower-http = { version = "0.5", features = ["cors", "trace"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.32", features = ["bundled", "chrono"] }
+r2d2 = "0.8"
+r2d2_sqlite = "0.25"
+argon2 = "0.5"
+rand = "0.8"
+sha2 = "0.10"
+hex = "0.4"
+uuid = { version = "1", features = ["v4"] }
+cookie = "0.18"
+chrono = { version = "0.4", features = ["serde"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[profile.dev]
+# 依赖用 O2 编译，本地联调时 SQLite/Argon2 不至于太慢；业务代码仍是 debug 便于报错定位
+opt-level = 0
+
+[profile.dev.package."*"]
+opt-level = 2
